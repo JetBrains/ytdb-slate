@@ -12,7 +12,7 @@ export type AttemptResult<T> =
 	| { kind: "success"; value: T; actualEffort: LogicalModelEffort }
 	| { kind: "retry-exhausted" }
 	| { kind: "cancelled" }
-	| { kind: "terminal-fault"; reason: string }
+	| { kind: "terminal-fault"; reason: string; permanentProviderRefusal?: true }
 	| { kind: "unknown"; reason: string };
 
 export type SwitchValidation =
@@ -145,7 +145,7 @@ export class WorkerRetryEvidence {
 		if (stopReason !== "error") return { kind: "unknown", reason: `The worker produced unknown stop reason ${JSON.stringify(stopReason)}.` };
 		const final = input.final as AssistantMessage;
 		if (isContextOverflow(final, input.contextWindow)) return { kind: "terminal-fault", reason: "The worker failure is a context-window fault." };
-		if (!isRetryableAssistantError(final)) return { kind: "terminal-fault", reason: "The worker failure is not an eligible transient provider fault." };
+		if (!isRetryableAssistantError(final)) return { kind: "terminal-fault", reason: "The worker failure is not an eligible transient provider fault.", permanentProviderRefusal: true };
 		if (this.#malformed) return { kind: "unknown", reason: "The worker retry events were malformed." };
 
 		const starts = this.#events.filter((event): event is Extract<WorkerRetryEvent, { type: "auto_retry_start" }> => event.type === "auto_retry_start");
@@ -219,11 +219,13 @@ export interface RecoveryAttemptContext<TToolResult> {
 }
 
 export interface RecoveryExecutionInput<T, TToolResult> {
-	candidates: readonly RecoveryCandidate[];
+	candidates: Iterable<RecoveryCandidate>;
 	retainedToolResults: readonly TToolResult[];
 	validateSwitch(candidate: RecoveryCandidate): SwitchValidation | Promise<SwitchValidation>;
-	attempt(context: RecoveryAttemptContext<TToolResult>): AttemptResult<T> | Promise<AttemptResult<T>>;
+	attempt(context: RecoveryAttemptContext<TToolResult>): RecoveryAttempt<T> | Promise<RecoveryAttempt<T>>;
 }
+
+type RecoveryAttempt<T> = AttemptResult<T> | { kind: "unavailable" };
 
 export type RecoveryExecutionResult<T> =
 	| { kind: "success"; value: T; candidate: RecoveryCandidate; actualEffort: LogicalModelEffort; attempted: readonly RecoveryCandidate[] }
@@ -248,13 +250,13 @@ export async function executeRecovery<T, TToolResult>(
 		if (!validation.ok && validation.kind === "unavailable") continue;
 		if (!validation.ok) return Object.freeze({ kind: "terminal-fault", candidate, reason: validation.reason, attempted: Object.freeze([...attempted]) });
 		attempted.push(candidate);
-		let result: AttemptResult<T>;
+		let result: RecoveryAttempt<T>;
 		try {
 			result = await input.attempt({ candidate, retainedToolResults: input.retainedToolResults });
 		} catch {
 			return Object.freeze({ kind: "unknown", candidate, reason: "Execution adapter threw before producing evidence.", attempted: Object.freeze([...attempted]) });
 		}
-		if (result.kind === "retry-exhausted") continue;
+		if (result.kind === "retry-exhausted" || result.kind === "unavailable") continue;
 		if (result.kind === "success") return Object.freeze({ kind: "success", value: result.value, candidate, actualEffort: result.actualEffort, attempted: Object.freeze([...attempted]) });
 		if (result.kind === "cancelled") return Object.freeze({ kind: "cancelled", candidate, attempted: Object.freeze([...attempted]) });
 		return Object.freeze({ kind: result.kind, candidate, reason: result.reason, attempted: Object.freeze([...attempted]) });

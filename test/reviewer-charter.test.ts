@@ -218,9 +218,10 @@ test("public dispatch delivers selected guidance to the worker loader and leaves
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
     { model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] },
   ] } } } });
-  const admittedRuntime = Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+  const admittedRuntime = Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
   const ctx = { sessionManager: { getSessionId: () => "reviewer-charter" }, cwd: root, model: undefined, isProjectTrusted: () => true, modelRegistry: {
     find: (provider: string, id: string) => provider === "test" && id === "worker" ? { provider, id } : undefined,
+    hasConfiguredAuth: () => true,
     getRegisteredProviderIds: () => [], getRegisteredNativeProvider: () => undefined, getRegisteredProviderConfig: () => undefined,
   } } as unknown as ExtensionContext;
   try {
@@ -245,7 +246,7 @@ test("public dispatch delivers selected guidance to the worker loader and leaves
         selected === undefined ? () => { throw new Error("manual review read an automatic policy file"); } : undefined);
       await assert.rejects(manager.dispatch({
         timeLimitMinutes: 30,
-        task: "review this range", type: "reviewer", model: "fixture", reason: "review",
+        task: "review this range", type: "reviewer", model: "fixture", effort: "off", reason: "review",
         ...(selected === undefined ? {} : { reviewPerspectives: [...selected] }),
       }, ctx, abort.signal), /cancelled by the caller/);
       assert.equal(optionsSeen.length, openingBefore + 1);

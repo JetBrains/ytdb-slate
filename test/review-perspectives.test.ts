@@ -11,9 +11,9 @@ import { REVIEWER_CHARTER, changeGuidance, workerPreamble, workerSystemPromptBlo
 import { formBlocks, implementationInputProblems, sameBlocks, wholeImplementationInputProblems } from "../verification/assigned-form-duties.ts";
 
 const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-const admittedRuntime = Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+const admittedRuntime = Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
 const ctx = { sessionManager: { getSessionId: () => "review-perspectives" }, cwd: process.cwd(), modelRegistry: { find: () => ({ provider: "test", id: "worker" }), hasConfiguredAuth: () => true, getAvailable: async () => [] } } as unknown as ExtensionContext;
-const base = { timeLimitMinutes: 30, task: "review this approved range", type: "reviewer", model: "fixture", reason: "review" } as const;
+const base = { timeLimitMinutes: 30, task: "review this approved range", type: "reviewer", model: "fixture", effort: "off", reason: "review" } as const;
 function harness(read?: (file: string) => string) {
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   const manager = new ThreadManager(store, {}, undefined, admittedRuntime, undefined, {}, read);

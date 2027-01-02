@@ -9,7 +9,7 @@ A workflow change adds, edits, deletes, moves or renames a Slate workflow docume
 See `../../docs/design-principles.md::dp-workflow-scope` for the documents and `../../docs/design-principles.md::dp-need-scope` for the instructions.
 A test of a Slate workflow document is any check that compares a Slate workflow document with expected content.
 A change to the expected data counts as a change to the test.
-A change only to model lists, their guidelines and cautions, and size figures that follow from them is not a workflow change.
+A change only to model lists, their ratings and cautions, and size figures that follow from them is not a workflow change.
 Check both paths of a move or rename.
 
 ::ws-review-evidence For each track whose difference includes a workflow change, the orchestrator records either the review outcome or the user's explicit skip decision with its reason.

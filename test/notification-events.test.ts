@@ -624,12 +624,12 @@ test("real failover registers before notification settlement and shares cancella
 	const events = registerNotificationEvents(f.pi, { currentLifecycle: () => true, recovering: () => recovering(),
 		channels: [{ name: "native", prepare: async (text) => () => { delivered.push(text.title); } }],
 	});
-	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } } });
+	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", effort: "max", capabilityRating: 73, preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } } });
 	const base = createBaseModelTracker({ warn() {} });
 	const primary = { provider: "p1", id: "m1", contextWindow: 10000, reasoning: true, thinkingLevelMap: { max: "max" } }, fallback = { ...primary, provider: "p2", id: "m2" };
 	let model = primary, release!: () => void, validationBlocked = false, switches = 0, failSwitch = false;
 	Object.defineProperty(f.ctx, "model", { get: () => model });
-	Object.assign(f.ctx.modelRegistry, { find: () => fallback, async getApiKeyAndHeaders() {
+	Object.assign(f.ctx.modelRegistry, { find: () => fallback, hasConfiguredAuth: () => true, async getApiKeyAndHeaders() {
 		if (validationBlocked) await new Promise<void>((resolve) => { release = resolve; });
 		return { ok: true, apiKey: "fake" };
 	} });
@@ -681,13 +681,13 @@ function factoryRecovery(t: TestContext) {
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 0, baseDelayMs: 0 } }));
 	writeFileSync(join(f.ctx.cwd, ".pi", "slate.json"), JSON.stringify({ preserveGlobalModelDefault: false,
 		notifications: { minimumDelayMs: 0 },
-		router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } },
+		router: { models: { replace: [{ model: "luna-6", effort: "max", capabilityRating: 73, preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } },
 	}));
 	const primary = { provider: "p1", id: "m1", contextWindow: 10000, reasoning: true, thinkingLevelMap: { max: "max" } };
 	const fallback = { ...primary, provider: "p2", id: "m2" };
 	let model = primary, switches = 0, submissions = 0, failSwitch = false;
 	Object.defineProperty(f.ctx, "model", { get: () => model });
-	Object.assign(f.ctx.modelRegistry, { find: () => fallback, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) });
+	Object.assign(f.ctx.modelRegistry, { find: () => fallback, hasConfiguredAuth: () => true, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) });
 	Object.assign(f.pi, { setModel: async () => {
 		if (failSwitch) throw new Error("fixture switch failure");
 		switches++; model = fallback; return true;

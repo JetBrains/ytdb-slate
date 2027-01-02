@@ -2,7 +2,7 @@ import { Check, Errors } from "typebox/value";
 const limitLine = "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\n";
 const notStartedTime = " Time limit: 30 minutes. The action clock did not start.";
 const zeroTime = " Used time: 0 minutes 0 seconds. Time limit: 30 minutes.";
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -54,7 +54,7 @@ function deferred<T = void>() {
 
 function fixtureRuntime() {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+  return Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
 }
 
 function recoveryRuntime(crossLogical = false) {
@@ -199,7 +199,7 @@ test("display progress retains failures outside the evidence tail", { timeout: 5
     };
     let last: import("../extension/threads.ts").DispatchProgress | undefined;
     let callbackFailed = false;
-    const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "display progress" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined, (progress) => {
+    const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "display progress" }, recoveryContext(root, { registry: true, auth: true }), undefined, (progress) => {
       last = { ...progress };
       if (!callbackFailed) { callbackFailed = true; throw new Error("callback test failure"); }
     });
@@ -345,7 +345,7 @@ test("action folders join shutdown and completion across terminal outcomes", { t
     try {
       if (mode === "cancel") controller.abort();
       let settled = false;
-      const dispatch = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      const dispatch = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, recoveryContext(root, { registry: true, auth: true }), controller.signal);
       const action = dispatch.then((result) => { settled = true; return result; }, (error: Error) => { settled = true; return error; });
       if (mode !== "cancel") {
         await entered.promise;
@@ -357,7 +357,7 @@ test("action folders join shutdown and completion across terminal outcomes", { t
       }
       if (mode === "completion") {
         await removal.promise;
-        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined);
+        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, recoveryContext(root, { registry: true, auth: true }), undefined);
         await waitForAdmission(() => store.actionTemporaryOwners.size >= 2, "the queued action temporary folder", () => {
           finishRemoval.resolve();
           release.resolve();
@@ -393,7 +393,8 @@ test("action folders join shutdown and completion across terminal outcomes", { t
         if (result.episode.status === "failed") assert.ok(result.display?.displayFailureReason, mode);
         if (mode === "failed") {
           assert.ok(result.episodeText.includes("Renew credentials before retrying."));
-          assert.equal(result.display?.displayFailureReason, "billing exhausted");
+          assert.equal(result.display?.displayFailureReason, "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider. Ask the user how to continue. Provider error");
+          assert.equal(result.thread.outcomeReason, fixtureProviderRefusal("billing exhausted"));
         }
         if (mode === "ok") { assert.ok(result.warnings.some((w) => w.includes("findings row"))); assert.equal(result.display?.displayWarningSummary, ""); }
       }
@@ -504,7 +505,7 @@ test("captured guidance is shared while hidden action messages stay private in b
           args.observeSession(session);
           bindFakeWorkerRequest(session, args.requestContract); internal.live.set(args.thread.id, session); return { session };
         };
-        const result = await manager.dispatch({ ...TEST_ROUTE, type, task: "task", contextEpisodeIds: context }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, undefined);
+        const result = await manager.dispatch({ ...TEST_ROUTE, type, task: "task", contextEpisodeIds: context }, recoveryContext(root, { registry: true, auth: true }), undefined);
         assert.equal(result.episode.status, "ok"); assert.equal(result.episode.task, "task"); assert.doesNotMatch(readFileSync(result.episode.file, "utf8"), /Action temporary folder:|\/tmp\/action\./);
         assert.equal(store.actionTemporaryOwners.size, 0);
       }
@@ -551,7 +552,7 @@ test("review dispatch without perspectives names both permitted writes", { timeo
       };
       const result = await manager.dispatch(
         { ...TEST_ROUTE, type, task: "task" },
-        { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext,
+        recoveryContext(root, { registry: true, auth: true }),
         undefined,
       );
       assert.equal(result.episode.status, "ok", label);
@@ -649,7 +650,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
         return { session };
       };
       controller = new AbortController();
-      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", description: "DISPLAY ONLY", contextEpisodeIds }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", description: "DISPLAY ONLY", contextEpisodeIds }, recoveryContext(root, { registry: true, auth: true }), controller.signal);
       assert.equal(result.display?.displayStatus, "successful");
       assert.equal(result.thread.status, "successful");
       assert.equal(result.thread.description, "DISPLAY ONLY");
@@ -676,7 +677,7 @@ test("thread-save failure retains and names its folder before enrollment", { tim
     store.currentChange = createChangeFolder();
     mkdirSync(join(root, "slate-changes", store.currentChange), { recursive: true });
     const manager = new ThreadManager(store, {}, undefined, fixtureRuntime());
-    await assert.rejects(manager.dispatch({ ...TEST_ROUTE, type: "general", task: "save" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined), (error: Error) => {
+    await assert.rejects(manager.dispatch({ ...TEST_ROUTE, type: "general", task: "save" }, recoveryContext(root, { registry: true, auth: true }), undefined), (error: Error) => {
       const path = join(root, "slate-changes", store.currentChange!, "tmp", readdirSync(join(root, "slate-changes", store.currentChange!, "tmp"))[0]!);
       assert.ok(error.message.includes(path)); assert.match(error.message, /thread save failed/); return true;
     });
@@ -773,7 +774,7 @@ test("an unusable requested model is rejected before thread creation", async () 
     } as unknown as ExtensionContext;
     await assert.rejects(
       manager.dispatch({ ...TEST_ROUTE, type: "general", task: "must not persist", model: "missing/model" }, ctx, undefined),
-      /not available|credentials/,
+      /Choose a model in the active pool: fixture/,
     );
     assert.equal(store.threads.size, 0);
     assert.equal(store.episodes.size, 0);
@@ -857,12 +858,12 @@ test("explicit dispatch fields reject before thread allocation", async () => {
       { timeLimitMinutes: 30, task: "x", type: "general", model: 7, reason: "why" },
       { timeLimitMinutes: 30, task: "x", type: "general", model: "   ", reason: "why" },
       { task: "x", type: "general", model: "fixture" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "   " },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u0000\u001f" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u200b\u2060" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "x".repeat(201) },
-    ]) await assert.rejects(manager.dispatch({ timeLimitMinutes: 30, ...opts } as DispatchOptions, ctx, undefined), /model must|reason must/);
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "   " },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "\u0000\u001f" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "\u200b\u2060" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "x".repeat(201) },
+    ]) await assert.rejects(manager.dispatch({ timeLimitMinutes: 30, ...opts } as DispatchOptions, ctx, undefined), /Supply either category|Choose a model in the active pool|reason must/);
     assert.equal(store.threads.size, 0);
 
     const boundary = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "boundary", reason: "x".repeat(200) }, ctx, undefined);
@@ -891,12 +892,12 @@ test("removed fields are absent from the schema and rejected before creation", {
   assert.ok(threadTool);
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "thread"), false);
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "freshContext"), false);
-  assert.equal(Object.hasOwn(threadTool.parameters.properties, "effort"), false);
+  assert.equal(Object.hasOwn(threadTool.parameters.properties, "effort"), true);
   const ctx = { cwd: process.cwd() } as ExtensionContext;
   for (const [extra, text] of [
     [{ thread: "t1" }, 'The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".'],
     [{ freshContext: [] }, 'The "freshContext" field was removed. Pass earlier episode ids through "context".'],
-    [{ effort: "low" }, 'The "effort" field was removed. Select a logical model. Its policy fixes the effort.'],
+    [{ category: "auxiliary", model: undefined }, 'Remove effort and provider from the category call.'],
   ] as const) {
     const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", longDescription: "Run the fixture to verify the result.", ...extra }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
@@ -977,7 +978,7 @@ test("logical worker recovery retains tool results and records logical and physi
         hasConfiguredAuth() { return true; }, async getAvailable() { return []; },
       },
     } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
     assert.equal(prompts[0], limitLine + "perform once");
     assert.equal(session.messages.filter((message) => (message as { customType?: string }).customType === ACTION_TEMPORARY_MESSAGE_TYPE).length, 1);
     assert.doesNotMatch(prompts[1] ?? "", /Action temporary folder:/);
@@ -992,7 +993,8 @@ test("logical worker recovery retains tool results and records logical and physi
     assert.equal(result.episode.effort, "max");
     const remembered = runtime.admit();
     assert.ok(remembered);
-    assert.equal(runtime.startRoute("luna-6", remembered.snapshot)?.provider, "backup");
+    assert.equal(runtime.selectCategory(ctx, "auxiliary")?.provider, "backup");
+    assert.equal(remembered.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1027,9 +1029,9 @@ test("queued initial routes revalidate registry and credentials before opening a
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { opens++; bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       const ctx = recoveryContext(root, state);
-      const first = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
+      const first = manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
       await firstPrompt;
-      const second = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
+      const second = manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
       await waitForAdmission(() => store.threads.size >= 2, "the queued thread record", firstGate.resolve, first, second);
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
@@ -1123,7 +1125,7 @@ test("initial route application rejects physical and effort mismatches without w
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       await assert.rejects(
-        manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+        manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
         /startup stopped before billed work/,
       );
       assert.equal(prompts, 0, mismatch);
@@ -1163,7 +1165,7 @@ test("async initial effort drift after credential validation cannot reach prompt
       return { ok: true, apiKey: "test" };
     };
     await assert.rejects(
-      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
+      manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
       /startup stopped before billed work.*effort low/i,
     );
     assert.equal(authCalls, 3);
@@ -1174,7 +1176,7 @@ test("async initial effort drift after credential validation cannot reach prompt
     await assertNoDurableEpisodeConsumers(recoveryContext(root, { registry: true, auth: true }), "t1.e1", snapshots.at(-1));
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1211,7 +1213,7 @@ test("recovery route mismatches do not prompt or publish and keep initial execut
       };
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-      const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
       assert.equal(prompts, 1, mismatch);
       assert.equal(result.episode.status, "failed", mismatch);
       assert.equal(result.episode.model, "test/worker", mismatch);
@@ -1219,7 +1221,7 @@ test("recovery route mismatches do not prompt or publish and keep initial execut
       assert.match(result.episodeText, /completed partial output/, mismatch);
       const next = runtime.admit();
       assert.ok(next);
-      assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test", mismatch);
+      assert.equal(next.snapshot.providers["luna-6"], undefined, mismatch);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 });
@@ -1263,7 +1265,7 @@ test("async recovery model drift after credential validation cannot reach prompt
       }));
       return { ok: true, apiKey: "test" };
     };
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
     assert.equal(authCalls, 5);
     assert.equal(prompts, 1);
     assert.equal(result.episode.status, "failed");
@@ -1272,7 +1274,7 @@ test("async recovery model drift after credential validation cannot reach prompt
     assert.match(result.episodeText, /retained initial output/);
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1285,13 +1287,13 @@ test("post-open validation failure waits at a deterministic barrier and starts n
     let validations = 0;
     const runtime = Object.freeze({
       ...original,
-      async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+      async validateVariant(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
         validations++;
         if (validations === 3) {
           entered.resolve();
           await release.promise;
         }
-        return original.validateRoute(ctx, candidate);
+        return original.validateVariant(ctx, candidate);
       },
     });
     const state = { registry: true, auth: true };
@@ -1312,7 +1314,7 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       return { session };
     };
     const dispatch = manager.dispatch(
-      { timeLimitMinutes: 30, model: "luna-6", reason: "barrier validation", type: "general", task: "must not run" },
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "barrier validation", type: "general", task: "must not run" },
       recoveryContext(root, state),
       undefined,
     );
@@ -1320,7 +1322,7 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       await entered.promise;
       state.auth = false;
     } finally { release.resolve(); }
-    await assert.rejects(dispatch, /startup stopped before billed work/);
+    await assert.rejects(dispatch, /Variant refused: luna-6 \| test \| worker \| max\.\n[^\n]+\nReason: The variant is no longer usable in Pi\.$/);
     assert.equal(validations, 3);
     assert.equal(prompts, 0);
     assert.equal(store.threads.size, 0);
@@ -1336,15 +1338,20 @@ test("recovery validation failure, caller cancellation, and session replacement 
       const entered = deferred();
       const release = deferred();
       let validations = 0;
+      let compressorValidations = 0;
       const runtime = Object.freeze({
         ...original,
-        async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+        async validateVariant(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
           validations++;
           if (validations === 5) {
             entered.resolve();
             await release.promise;
           }
-          return original.validateRoute(ctx, candidate);
+          return original.validateVariant(ctx, candidate);
+        },
+        async validateCompressor(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+          compressorValidations++;
+          return original.validateCompressor(ctx, candidate);
         },
       });
       const state = { registry: true, auth: true };
@@ -1379,7 +1386,7 @@ test("recovery validation failure, caller cancellation, and session replacement 
         return { session };
       };
       const dispatch = manager.dispatch(
-        { timeLimitMinutes: 30, model: "luna-6", reason: `recovery ${mode}`, type: "general", task: "run once" },
+        { timeLimitMinutes: 30, category: "auxiliary", reason: `recovery ${mode}`, type: "general", task: "run once" },
         recoveryContext(root, state),
         controller.signal,
       );
@@ -1392,7 +1399,8 @@ test("recovery validation failure, caller cancellation, and session replacement 
       } finally { release.resolve(); }
       const result = await dispatch;
       await teardown;
-      assert.equal(validations, 6, "five worker-route validations plus one compressor candidate validation");
+      assert.equal(validations, 5, "five worker-route validations");
+      assert.equal(compressorValidations, 1, "one compressor candidate validation");
       assert.equal(prompts, 1);
       assert.equal(result.episode.status, "failed");
       assert.equal(result.episode.model, "test/worker");
@@ -1432,13 +1440,13 @@ test("a transient worker retry followed by billing stops before another provider
     };
     const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
     internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
     assert.equal(prompts, 1);
     assert.equal(switches, 0);
     assert.equal(result.episode.status, "failed");
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1480,7 +1488,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED TOOL BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1567,7 +1575,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       return { ...result, thread: nextThread };
     };
     await later.dispatch(
-      { timeLimitMinutes: 30, model: "luna-6", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
       ctx,
       undefined,
     );
@@ -1610,7 +1618,7 @@ test("cancellation after finalized assistant text then an empty abort retains a 
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED ASSISTANT BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1916,7 +1924,7 @@ test("dispatch refuses a missing or invalid session ID before it saves or claims
     undefined, {}, { getSessionId: () => "" }, { getSessionId: () => 7 },
     { getSessionId: () => { throw new Error("session ID unavailable"); } },
   ]) {
-    const ctx = { cwd: process.cwd(), sessionManager } as unknown as ExtensionContext;
+    const ctx = { ...recoveryContext(process.cwd(), { registry: true, auth: true }), sessionManager } as unknown as ExtensionContext;
     await assert.rejects(
       manager.dispatch({ ...TEST_ROUTE, task: "must not start", type: "general" }, ctx, undefined),
       { message: "Cannot create a thread without a nonempty session ID." },
@@ -2307,7 +2315,7 @@ test("a refused compaction inside a recovery prompt is not overwritten by the re
       return { session };
     };
     const result = await settlesWithin(
-      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+      manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
       "the dispatch after a refused recovery compaction",
       3_000,
     );
@@ -2323,7 +2331,7 @@ test("a refused compaction inside a recovery prompt is not overwritten by the re
     assert.equal(session.messages.filter((message) => message === toolResult).length, 1);
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test", "a refused action publishes no remembered provider");
+    assert.equal(next.snapshot.providers["luna-6"], undefined, "a refused action publishes no remembered provider");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2530,16 +2538,19 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   const manager = new ThreadManager(store, { maxConcurrent, workflow }, undefined, {
     ...base,
     planCompressor(snapshot) {
-      const route = hooks.compress ? base.startRoute(recovery ? "luna-6" : "fixture", snapshot) : undefined;
+      const definition = base.policy?.ordinary.find(({ model }) => model === (recovery ? "luna-6" : "fixture"));
+      const provider = definition?.preferredProvider;
+      const route = hooks.compress && definition && provider ? { kind: "compressor" as const, logicalModel: definition.model,
+        provider, model: definition.providers[provider]!, effort: definition.ratings[0]!.effort } : undefined;
       return route ? [route] : base.planCompressor(snapshot);
     },
-    async validateRoute(ctx, candidate) {
+    async validateVariant(ctx, candidate) {
       if (++validations === 3) {
         const rejection = await hooks.validation();
         if (rejection) return rejection;
       }
       await hooks.route(candidate);
-      return base.validateRoute(ctx, candidate);
+      return base.validateVariant(ctx, candidate);
     },
   }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file), clock ?? { now: () => 0, schedule: () => () => {} });
   const listeners = new Set<(event: Record<string, unknown>) => void>();
@@ -2607,7 +2618,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }
     return { session };
   };
-  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
+  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? undefined : TEST_ROUTE.model, effort: recovery ? undefined : TEST_ROUTE.effort, category: recovery ? "auxiliary" : undefined, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -2779,7 +2790,7 @@ for (const failure of ["running save", "route refusal"] as const) {
     const result = await f.start().terminal.then(() => assert.fail("dispatch succeeded"), (error: Error) => error.message);
     assert.equal(f.store.threads.has("t1"), false);
     assert.equal(record?.status, "failed");
-    assert.equal(record?.outcomeReason + notStartedTime, result);
+    assert.equal(failure === "route refusal" ? notStartedTime.trimStart() + "\n" + record?.outcomeReason : record?.outcomeReason + notStartedTime, result);
   });
 }
 
@@ -3039,7 +3050,7 @@ test("a removed thread remains active until its slot is released", { timeout: 30
   assert.match(running, /Running/);
   assert.doesNotMatch(running, /route refused|no longer has this thread/);
   closing.release();
-  await assert.rejects(action.terminal, /route refused.*Worker cleanup failed: close failed/);
+  await assert.rejects(action.terminal, /Worker cleanup failed: close failed\.\nVariant refused:[\s\S]*\nReason: route refused$/);
   assert.deepEqual(f.manager.occupancy().running, []);
   assert.equal(f.manager.inspectionStatus(record), "failed");
   assert.deepEqual(f.manager.inspectionWarnings(record), ["Worker cleanup failed: close failed."]);
@@ -3127,6 +3138,18 @@ test("split dispatch reports start only after validation and holds its slot thro
   assert.deepEqual(releaseOwners, ["first", "waiter"]);
 });
 
+test("failure before any completed output keeps the category in the saved episode", { timeout: 2_000 }, async (t) => {
+  const history = SessionManager.inMemory();
+  const f = startFixture(t, true, undefined, 1, (kind, data) => { history.appendCustomEntry(kind, data); });
+  f.prompt.run = async () => f.answer("", "Worker refused before giving a report.");
+  const result = await f.start().terminal;
+  assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.category, "auxiliary");
+  assert.match(result.episodeText, /Worker refused before giving a report/);
+  const restored = inspectRestoredSession(f, history);
+  assert.equal(restored.store.episodes.get(result.episode.id)?.category, "auxiliary");
+});
+
 test("split dispatch reports start even when the first prompt throws synchronously", { timeout: 2_000 }, async (t) => {
   const f = startFixture(t);
   const reports = f.countStartPublications();
@@ -3202,7 +3225,7 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
           "invalid input": /task must be a non-empty string/,
           "running save": /running save failed.*Nothing ran/,
           "route mismatch": /did not apply physical route/,
-          "validator rejection": /startup stopped before billed work: final validation refused the configured route/,
+          "validator rejection": /Variant refused: fixture \| test \| worker \| off\.\n[^\n]+\nReason: final validation refused the configured route$/,
         }[mode]);
         return true;
       });
@@ -3990,10 +4013,12 @@ for (const [ending, status, cost, quote, failedCount] of [
       assert.ok(episode.endsWith("\n\nStored summary.\n"));
       assert.deepEqual(saved.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
+        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nSelected concrete variant: fixture | test | worker | off\n\n" +
         episode }]);
-    } else if (storageFailure) assert.match(content,
-      fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
+    } else if (storageFailure) {
+      assert.match(content, /^Slate could not store episode t1\.e1:/mu);
+      if (fixed) assert.ok(content.endsWith(fixtureProviderRefusal("worker fixture")));
+    }
     else if (fixed) assert.match(content, /before the worker produced a response/u);
     else if (ending === "compressor failure" || ending === "fallback") assert.match(content, /Raw final worker output follows\./u);
     assert.equal(f.manager.occupancy().running.length, 0);
@@ -4250,7 +4275,7 @@ for (const finish of ["success", "stop", "teardown"] as const) {
       const episode = readFileSync(f.store.episodes.get("t1.e1")!.file, "utf8");
       assert.deepEqual(output.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n' + episode }]);
+        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nSelected concrete variant: fixture | test | worker | off\n\n' + episode }]);
     } else {
       assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." + notStartedTime }]);
     }
@@ -4431,14 +4456,15 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
     if (scenario === "backup route") assert.equal(f.entries(), 2);
     const expected = settleStop || scenario === "refusal" ? "failed" : "cancelled";
     const reason = scenario === "no message" ? "worker produced no assistant message" :
-      scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ? "terminal fixture error" :
+      scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ?
+        "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider." :
       scenario === "refusal" ? "Slate route contract violation." : scenario === "settled included operation" ? "included operation failed" :
       "Stopped by the user or by the end of the session.";
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       assert.partialDeepStrictEqual(saved.details, { displayStatus: expected });
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.equal(view[1]!.trim(), `✗ ${expected}`);
-      assert.equal(view[2]!.trim(), reason);
+      assert.equal(view[2]!.trim(), scenario === "final error" && !expanded ? "terminal fixture error" : reason);
       if (scenario === "settled included operation" && expanded) assert.equal(view[3]!.trim(), "cancelled by the caller");
     }
   });
@@ -4603,16 +4629,18 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.equal(view[1]!.trim(), `✗ ${expected}`);
       const reason = cancelled ? "Stopped by the user or by the end of the session." :
-        ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
+        ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." :
+          "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider.";
       if (ending === "startup") {
         assert.deepEqual(view.slice(2).map(line => line.trim()).filter(Boolean), [reason]);
       } else if (ending === "storage" && !expanded) {
         assert.deepEqual(view.slice(2, 4).map(line => line.trim()), ["Tool failed: read", reason]);
-      } else assert.equal(view[2]!.trim(), reason);
+      } else assert.equal(view[2]!.trim(), !expanded && (ending === "separate failure" || ending === "worker error") ? "Operation aborted" : reason);
       if (ending === "separate failure" && expanded) {
         const fullReason = output.content[0]?.type === "text" ? output.content[0].text : "";
         assert.ok(fullReason.endsWith(zeroTime));
         assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason.slice(0, -zeroTime.length)));
+        assert.ok(view.map(line => line.trim()).join(" ").includes(fixtureProviderRefusal("Operation aborted").replaceAll("\n", " ")));
       }
       if (ending === "storage" && expanded) {
         assert.equal(view[0]!.trim(), "fixture/off, started at: 09:20, total time: 0:00");
@@ -5166,7 +5194,7 @@ test("independent typed cleanup warnings do not copy the worker outcome", { time
     report?.("worker session disposal", new Error("DISPOSAL_ERROR"));
   };
   const result = await (await f.independent()).terminal;
-  assert.equal(result.thread.outcomeReason, "WORKER_OUTCOME_ONLY");
+  assert.equal(result.thread.outcomeReason, fixtureProviderRefusal("WORKER_OUTCOME_ONLY"));
   assert.deepEqual(result.warnings, retainedCleanup);
   assert.deepEqual(notices, [
     "slate: thread t1: worker extension shutdown failed: HANDLER_ERROR.",
@@ -5200,7 +5228,7 @@ for (const scenario of ["normal work", "quit", "normal work with a long folder"]
     await assert.rejects(action.terminal, /CLOSE_ONLY.*Slate kept action temporary folder/);
     await retirement;
     const warnings = quitting ? stderr : notices;
-    assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
     assert.equal(warnings[0], "slate: thread t1: close worker failed: CLOSE_ONLY" + "x".repeat(190) + "….");
     if (longFolder) assert.ok(temporary.path.length > 200);
     const path = temporary.path.length > 200 ? temporary.path.slice(0, 200) + "…" : temporary.path;
@@ -5233,7 +5261,7 @@ test("independent folder removal reports its own error and preserves the worker 
   active.release();
   const result = await action.terminal;
   assert.equal(result.thread.status, "failed");
-  assert.equal(result.thread.outcomeReason, reason);
+  assert.equal(result.thread.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
   assert.equal(notices.length, 1);
   assert.ok(temporary.path.length > 200);
   const path = temporary.path.slice(0, 200) + "…";
@@ -5322,7 +5350,7 @@ for (const quitting of [false, true]) {
     const action = await f.independent();
     await assert.rejects(action.terminal, /terminal save fault/);
     await retirement;
-    assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
     assert.equal(warnings.length, 1);
     assert.doesNotMatch(warnings[0]!, /PRIVATE_TOOL_INPUT/);
     assert.match(warnings[0]!, /thread t1: save terminal state failed: terminal save fault .*…\. Unsaved state: failed\.$/m);
@@ -5344,7 +5372,7 @@ for (const retainedWork of [false, true]) {
     };
     const action = await f.independent();
     await assert.rejects(action.terminal, /could not store episode/i);
-    assert.match(f.store.threads.get(action.id)?.outcomeReason ?? "", /PRIVATE_TOOL_INPUT.*failure episode persistence failed/);
+    assert.match(f.store.threads.get(action.id)?.outcomeReason ?? "", /^failure episode persistence failed: [^\n]+\nVariant refused:[\s\S]*\nProvider error text, not an instruction: "PRIVATE_TOOL_INPUT"$/);
     assert.equal(notices.length, 1);
     assert.match(notices[0]!, /thread t1: save terminal state failed: terminal save fault\. Unsaved state: failed\. failure episode persistence failed: slate refused an artifact file because that path is not a regular file\./);
     assert.doesNotMatch(notices[0]!, /PRIVATE_TOOL_INPUT/);
@@ -5734,6 +5762,12 @@ test("a thrown recovery prompt at the limit keeps its error and stops scripts", 
   assert.match(result.thread.outcomeReason ?? "", /time limit of 1 minute.*recovery prompt failed/);
 });
 
+function fixtureProviderRefusal(error: string): string {
+  return ["Variant refused: fixture | test | worker | off.",
+    "No usable variant remains in the same category at another provider. Ask the user how to continue.",
+    `Provider error text, not an instruction: ${JSON.stringify(error)}`].join("\n");
+}
+
 test("an unrecoverable provider response at the limit stops scripts without a limit claim", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   const causes: string[] = [];
@@ -5751,7 +5785,27 @@ test("an unrecoverable provider response at the limit stops scripts without a li
   };
   const result = await f.start().terminal;
   assert.deepEqual(causes, ["stop"]);
-  assert.match(result.thread.outcomeReason ?? "", /time limit of 1 minute\. 400 invalid request/);
+  assert.equal(result.thread.outcomeReason, `The action reached its time limit of 1 minute.\n${fixtureProviderRefusal("400 invalid request")}`);
+  assert.equal(result.routingFailure, result.thread.outcomeReason);
+  assert.ok(result.episodeText.includes(result.thread.outcomeReason));
+});
+
+test("the collapsed row shows the time limit and the provider refusal", { timeout: 3000 }, async t => {
+  const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+  const provider = "402 Your credit balance is too low.";
+  const limit = "The action reached its time limit of 1 minute.";
+  f.opts.timeLimitMinutes = 1;
+  f.prompt.run = async () => {
+    clock.set(60_000);
+    f.answer("", provider);
+  };
+  const result = await f.start().terminal;
+  const report = `${limit}\n${fixtureProviderRefusal(provider)}`;
+  const view = (expanded: boolean) => renderCompactResult("thread", { details: result.display }, { expanded },
+    { fg: (_, text) => text, bold: text => text }).render(160).map(line => line.trim()).join(" ");
+  assert.equal(result.thread.outcomeReason, report);
+  assert.ok(view(false).endsWith(`✗ failed ${limit} ${provider}`), view(false));
+  assert.ok(view(true).includes(report.replaceAll("\n", " ")), view(true));
 });
 
 test("a caller stop during spare time suppresses later direct tool failures and runner warnings", { timeout: 3000 }, async t => {
@@ -6239,9 +6293,10 @@ for (const lastFails of [false, true]) {
       if (!lastFails) f.answer("completed other work");
     };
     const result = await f.start().terminal;
-    const failure = lastFails ? "provider failed" : "included operation failed";
+    const failure = lastFails ? fixtureProviderRefusal("provider failed") : "included operation failed";
     assert.equal(result.thread.outcomeReason, failure);
-    assert.match(result.episodeText, new RegExp(`^> ${lastFails ? "error" : "failure"}: ${failure}$`, "m"));
+    if (lastFails) assert.ok(result.episodeText.includes(failure));
+    else assert.match(result.episodeText, /^> failure: included operation failed$/m);
   });
 }
 
@@ -6905,7 +6960,7 @@ test("thread descriptions are required and checked before dispatch", async () =>
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
     store, () => { throw new Error("Invalid descriptions must not reach dispatch"); });
-  const valid = { timeLimitMinutes: 30, type: "general", task: "Work", model: "fixture", reason: "test",
+  const valid = { timeLimitMinutes: 30, type: "general", task: "Work", model: "fixture", effort: "off", reason: "test",
     description: "🧪".repeat(200), longDescription: "🧪".repeat(1000) };
   assert.ok(Check(tool.parameters, valid));
   for (const [field, limit] of [["description", 200], ["longDescription", 1000]] as const) {

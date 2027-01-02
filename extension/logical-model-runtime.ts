@@ -1,23 +1,17 @@
+import { MODEL_CATEGORIES, categoryForCapability, selectCategoryVariant, type ModelCategory, type ModelVariant } from "./logical-model-categories.ts";
+import { buildRoutingRule } from "./routing-rule.ts";
+import { sanitizeForNotify, stripHiddenCharacters } from "./notify.ts";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	LOGICAL_MODEL_EFFORTS,
-	type LogicalModelDefinition,
 	type LogicalModelEffort,
+	type RatedModel,
 } from "./logical-model-definitions.ts";
-import {
-	resolveLogicalModelPolicy,
-	type LogicalModelPolicy,
-	type LogicalPolicyResolution,
-} from "./logical-model-resolver.ts";
-import {
-	renderEffectiveLogicalModelPolicy,
-	renderLogicalModelPrompt,
-	type RememberedLogicalSelections,
-} from "./logical-model-render.ts";
+import { resolveCategoryModelPolicy, type CategoryPolicyResolution } from "./logical-model-resolver.ts";
 import {
 	planCompressorRecovery,
-	planOrdinaryRecovery,
+	providerOrder,
 	RecoveryOwnership,
 	RecoveryPreferences,
 	type PhysicalRoute,
@@ -31,129 +25,198 @@ import type { SwitchValidation } from "./logical-model-adapters.ts";
 export interface CreateLogicalRuntimeInput {
 	trusted: boolean;
 	projectConfig?: unknown;
-	documentationDirectory?: string;
 	warn?: (message: string) => void;
 	/** Lifecycle-level owner shared by replacement session runtimes. */
 	ownership?: RecoveryOwnership;
 }
 
-export type LogicalReverseMapping =
-	| { kind: "none" }
-	| { kind: "one"; logicalModel: string; source: "exact-route" | "trusted-identity" }
-	| { kind: "several"; logicalModels: readonly string[] };
+type MainRecoveryCategory =
+	| { kind: "matched"; category: ModelCategory }
+	| { kind: "unmatched"; reason: string };
+
+export interface WorkerChoiceInput {
+	category?: unknown;
+	model?: unknown;
+	effort?: unknown;
+	provider?: unknown;
+}
+
+export type WorkerChoice = { category: ModelCategory } | { route: RecoveryCandidate; category?: ModelCategory };
+
+export function checkWorkerChoice(input: WorkerChoiceInput): void {
+	if ((input.category == null) === (input.model == null)) {
+		throw new Error("Supply either category, or model with effort and an optional provider. Do not supply both forms.");
+	}
+	if (input.category != null) {
+		if (!MODEL_CATEGORIES.some((category) => category === input.category)) {
+			throw new Error(`Choose a category: ${MODEL_CATEGORIES.join(", ")}.`);
+		}
+		if (input.effort != null || input.provider != null) throw new Error("Remove effort and provider from the category call.");
+	}
+}
+
+type ModelRegistryContext = Pick<ExtensionContext, "modelRegistry">;
+
+function usableVariantModel(pool: ReadonlyMap<string, RatedModel>, ctx: ModelRegistryContext, route: RecoveryCandidate): Model<any> | undefined {
+	const definition = pool.get(route.logicalModel);
+	if (!definition || !Object.hasOwn(definition.providers, route.provider) || definition.providers[route.provider] !== route.model ||
+		!definition.ratings.some(({ effort }) => effort === route.effort)) return undefined;
+	try {
+		const model = ctx.modelRegistry.find(route.provider, route.model);
+		if (model?.provider === route.provider && model.id === route.model && model.api !== "pi-virtual" &&
+			getSupportedThinkingLevels(model).includes(route.effort) && ctx.modelRegistry.hasConfiguredAuth(model) === true) return model;
+	} catch { /* Registry errors make the variant unusable. */ }
+	return undefined;
+}
+
+function ordinaryRoute(logicalModel: string, provider: string, model: string, effort: LogicalModelEffort): RecoveryCandidate {
+	return { kind: "ordinary", logicalModel, provider, model, effort };
+}
+
+function routeForVariant(variant: ModelVariant): RecoveryCandidate {
+	return ordinaryRoute(variant.model, variant.provider, variant.modelId, variant.effort);
+}
+
+export function describeRoute(route: RecoveryCandidate): string {
+	return sanitizeForNotify(`${route.logicalModel} | ${route.provider} | ${route.model} | ${route.effort}`, 400);
+}
 
 export interface LogicalRuntime {
-	readonly resolution: Readonly<LogicalPolicyResolution>;
-	readonly policy?: Readonly<LogicalModelPolicy>;
+	readonly policy?: NonNullable<CategoryPolicyResolution["policy"]>;
+	readonly routingRule?: string;
 	readonly criticalErrors: readonly string[];
 	readonly warnings: readonly string[];
 	readonly ownership: RecoveryOwnership;
-	promptText(): string | undefined;
-	effectiveText(remembered?: RememberedLogicalSelections): string;
-	rememberedSelections(): Readonly<RememberedLogicalSelections>;
-	definition(logicalName: string): Readonly<LogicalModelDefinition> | undefined;
-	effortFor(logicalName: string): LogicalModelEffort | undefined;
+	validateWorkerArguments(input: WorkerChoiceInput): void;
+	workerChoice(ctx: ModelRegistryContext, input: WorkerChoiceInput): WorkerChoice;
+	selectCategory(ctx: ModelRegistryContext, category: ModelCategory, excluded?: ReadonlySet<string>): RecoveryCandidate | undefined;
+	selectWorker(ctx: ModelRegistryContext, choice: WorkerChoice): RecoveryCandidate;
+	validateVariant(ctx: ModelRegistryContext, route: RecoveryCandidate): Promise<SwitchValidation>;
+	publishCategory(admission: RecoveryAdmission, category: ModelCategory, route: RecoveryCandidate): boolean;
 	admit(): RecoveryAdmission | undefined;
-	planOrdinary(logicalName: string, snapshot: RecoveryPreferenceSnapshot, activeRoute?: PhysicalRoute): readonly RecoveryCandidate[];
 	planCompressor(snapshot: RecoveryPreferenceSnapshot): readonly RecoveryCandidate[];
-	startRoute(logicalName: string, snapshot: RecoveryPreferenceSnapshot): RecoveryCandidate | undefined;
-	reverseMap(route: PhysicalRoute, trustedLogicalIdentity?: string): LogicalReverseMapping;
-	publishProvider(admission: RecoveryAdmission, logicalName: string, provider: string): boolean;
+	recoveryCategory(route: PhysicalRoute, effort: LogicalModelEffort | undefined, trustedLogicalIdentity?: string): MainRecoveryCategory;
+	startupLogicalIdentity(route: PhysicalRoute): string | undefined;
+	publishCompressorProvider(admission: RecoveryAdmission, logicalName: string, provider: string): boolean;
 	publishCompressor(admission: RecoveryAdmission, index: number): boolean;
 	resetPreferences(): void;
-	validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, route: RecoveryCandidate): Promise<SwitchValidation>;
+	validateCompressor(ctx: Pick<ExtensionContext, "modelRegistry">, route: RecoveryCandidate): Promise<SwitchValidation>;
 }
 
-function providerOrder(definition: Readonly<LogicalModelDefinition>, remembered: string | undefined): string[] {
-	const order: string[] = [];
-	const seen = new Set<string>();
-	for (const provider of [remembered, definition.preferredProvider, ...Object.keys(definition.providers)]) {
-		if (provider !== undefined && Object.hasOwn(definition.providers, provider) && !seen.has(provider)) {
-			seen.add(provider);
-			order.push(provider);
-		}
-	}
-	return order;
+async function resolveRouteCredentials(ctx: ModelRegistryContext, model: Model<any>): Promise<SwitchValidation> {
+	try {
+		if ((await ctx.modelRegistry.getApiKeyAndHeaders(model)).ok === true) return { ok: true };
+	} catch { /* Report one credential failure for this variant. */ }
+	return { ok: false, kind: "unavailable", reason: "Pi could not resolve credentials for the permitted physical route." };
 }
 
-function routeMatches(definition: Readonly<LogicalModelDefinition>, route: PhysicalRoute): boolean {
+function routeMatches(definition: Readonly<RatedModel>, route: PhysicalRoute): boolean {
 	return Object.hasOwn(definition.providers, route.provider) && definition.providers[route.provider] === route.model;
 }
 
-function frozenResolutionWithErrors(
-	resolution: Readonly<LogicalPolicyResolution>,
-	errors: readonly string[],
-): Readonly<LogicalPolicyResolution> {
-	if (errors.length === resolution.errors.length) return resolution;
-	return Object.freeze({ errors: Object.freeze([...errors]), warnings: resolution.warnings });
-}
-
 export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly<LogicalRuntime> {
-	const resolution = resolveLogicalModelPolicy({ trusted: input.trusted, projectConfig: input.projectConfig });
-	const rendered = resolution.policy
-		? renderLogicalModelPrompt(resolution.policy, input.documentationDirectory)
-		: undefined;
-	const criticalErrors = Object.freeze([
-		...resolution.errors,
-		...(rendered?.error === undefined ? [] : [rendered.error]),
-	]);
-	const warnings = resolution.warnings;
+	const resolution = resolveCategoryModelPolicy({ trusted: input.trusted, projectConfig: input.projectConfig });
+	const { warnings } = resolution;
 	for (const warning of warnings) input.warn?.(warning);
-	const policy = criticalErrors.length === 0 ? resolution.policy : undefined;
+	const rule = resolution.policy && buildRoutingRule(resolution.policy);
+	const criticalErrors = Object.freeze((rule && "error" in rule ? [rule.error] : resolution.errors).map(stripHiddenCharacters));
+	const policy = rule && "text" in rule ? resolution.policy : undefined;
 	const preferences = policy ? new RecoveryPreferences(policy) : undefined;
 	const ownership = input.ownership ?? new RecoveryOwnership();
-	const effectiveResolution = frozenResolutionWithErrors(resolution, criticalErrors);
+	const pool = new Map(policy?.ordinary.map((definition) => [definition.model, definition]));
+	const selectCategory: LogicalRuntime["selectCategory"] = (ctx, category, excluded) => {
+		if (!policy) return undefined;
+		const picked = selectCategoryVariant(policy, category,
+			(provider, model, effort, logicalModel) => !excluded?.has(provider) && !!usableVariantModel(pool, ctx, ordinaryRoute(logicalModel, provider, model, effort)),
+			preferences?.rememberedVariant(category));
+		return picked && routeForVariant(picked);
+	};
+
+	const resolveWorkerChoice = (input: WorkerChoiceInput) => {
+		checkWorkerChoice(input);
+		if (!policy) throw new Error(criticalErrors.join(" ") || "The worker model policy is unavailable.");
+		if (pool.size === 0) throw new Error("No models are enabled for worker actions. Check router.models.include and router.models.exclude in slate.json.");
+		const category = MODEL_CATEGORIES.find((value) => value === input.category);
+		if (category) return { kind: "category" as const, category };
+		const definition = typeof input.model === "string" ? pool.get(input.model) : undefined;
+		if (!definition) throw new Error(`Choose a model in the active pool: ${policy.ordinary.map(({ model }) => model).join(", ") || "none"}.`);
+		const rating = definition.ratings.find(({ effort }) => effort === input.effort);
+		if (!rating) throw new Error(`Supply a rated effort for ${definition.model}: ${definition.ratings.map(({ effort }) => effort).join(", ")}.`);
+		let providers = providerOrder(definition, undefined);
+		if (input.provider != null) {
+			if (typeof input.provider !== "string" || !Object.hasOwn(definition.providers, input.provider)) {
+				throw new Error(`Choose a permitted provider for ${definition.model}: ${providers.join(", ")}.`);
+			}
+			providers = [input.provider];
+		}
+		return { kind: "concrete" as const, definition, providers, rating, category: categoryForCapability(policy.minimumRatings, rating.capability) };
+	};
 
 	const runtime: LogicalRuntime = {
-		resolution,
-		...(policy ? { policy } : {}),
+		...(rule && "text" in rule ? { policy, routingRule: rule.text } : {}),
 		criticalErrors,
 		warnings,
 		ownership,
-		promptText: () => policy ? rendered?.text : undefined,
-		effectiveText: (remembered = {}) => renderEffectiveLogicalModelPolicy(effectiveResolution, remembered),
-		rememberedSelections: () => {
-			const remembered = preferences?.remembered();
-			const compressorModel = remembered?.compressorIndex === undefined ? undefined : policy?.compressor[remembered.compressorIndex]?.model;
-			return Object.freeze({
-				...(remembered === undefined ? {} : { providers: remembered.providers }),
-				...(compressorModel === undefined ? {} : { compressorModel }),
-			});
-		},
-		definition: (logicalName) => policy?.definitions[logicalName],
-		effortFor: (logicalName) => policy?.definitions[logicalName]?.effort,
-		admit: () => preferences?.admit(),
-		planOrdinary: (logicalName, snapshot, activeRoute) => policy
-			? planOrdinaryRecovery(policy, logicalName, snapshot, activeRoute)
-			: Object.freeze([]),
-		planCompressor: (snapshot) => policy ? planCompressorRecovery(policy, snapshot) : Object.freeze([]),
-		startRoute: (logicalName, snapshot) => {
-			const definition = policy?.ordinary.find((item) => item.model === logicalName);
-			if (!definition) return undefined;
-			const provider = providerOrder(definition, snapshot.providers[logicalName])[0];
-			if (provider === undefined) return undefined;
-			return Object.freeze({
-				kind: "ordinary",
-				logicalModel: logicalName,
-				effort: definition.effort,
-				provider,
-				model: definition.providers[provider]!,
-			});
-		},
-		reverseMap: (route, trustedLogicalIdentity) => {
-			if (!policy) return { kind: "none" };
-			const matches = policy.ordinary.filter((definition) => routeMatches(definition, route)).map((definition) => definition.model);
-			if (matches.length === 0) return { kind: "none" };
-			if (matches.length === 1) return { kind: "one", logicalModel: matches[0]!, source: "exact-route" };
-			if (trustedLogicalIdentity !== undefined && matches.includes(trustedLogicalIdentity)) {
-				return { kind: "one", logicalModel: trustedLogicalIdentity, source: "trusted-identity" };
+		validateWorkerArguments: (input) => { resolveWorkerChoice(input); },
+		workerChoice: (ctx, input) => {
+			const resolved = resolveWorkerChoice(input);
+			if (resolved.kind === "category") return { category: resolved.category };
+			const { definition, providers, rating, category } = resolved;
+			for (const provider of providers) {
+				const route = ordinaryRoute(definition.model, provider, definition.providers[provider]!, rating.effort);
+				if (usableVariantModel(pool, ctx, route)) return { route, category };
 			}
-			return { kind: "several", logicalModels: Object.freeze(matches) };
+			throw new Error(`No usable provider for ${definition.model} at effort ${rating.effort}. Check Pi's model registry, supported levels, and credentials for: ${providers.join(", ")}.`);
 		},
-		publishProvider: (admission, logicalName, provider) => preferences?.publishProvider(admission, logicalName, provider) ?? false,
+		selectCategory,
+		selectWorker: (ctx, choice) => {
+			if ("route" in choice) {
+				if (usableVariantModel(pool, ctx, choice.route)) return choice.route;
+				throw new Error(`The concrete variant is no longer usable: ${describeRoute(choice.route)}. Check Pi's model registry, supported levels, and credentials.`);
+			}
+			const route = selectCategory(ctx, choice.category);
+			if (route) return route;
+			const index = MODEL_CATEGORIES.indexOf(choice.category);
+			const higher = MODEL_CATEGORIES.slice(index + 1).find((category) => selectCategory(ctx, category));
+			const prefix = `No usable variant in category ${choice.category}.`;
+			if (higher) throw new Error(`${prefix} You may use ${higher} without asking the user.`);
+			const lower = MODEL_CATEGORIES.slice(0, index).filter((category) => selectCategory(ctx, category));
+			if (lower.length) throw new Error(`${prefix} Usable lower categories: ${lower.join(", ")}. Ask the user once per session before using a lower category.`);
+			throw new Error(`${prefix} No category is usable. Check Pi's model registry, supported levels, and provider credentials.`);
+		},
+		validateVariant: async (ctx, route) => {
+			const model = usableVariantModel(pool, ctx, route);
+			if (!model) return { ok: false, kind: "unavailable", reason: "The variant is no longer usable in Pi." };
+			return resolveRouteCredentials(ctx, model);
+		},
+		publishCategory: (admission, category, route) => {
+			const definition = pool.get(route.logicalModel);
+			const rating = definition?.ratings.find(({ effort }) => effort === route.effort);
+			if (!policy || !definition || !rating || !Object.hasOwn(definition.providers, route.provider) ||
+				definition.providers[route.provider] !== route.model || categoryForCapability(policy.minimumRatings, rating.capability) !== category) return false;
+			return preferences?.publishVariant(admission, category, { model: route.logicalModel, provider: route.provider, modelId: route.model, ...rating }) ?? false;
+		},
+		admit: () => preferences?.admit(),
+		planCompressor: (snapshot) => policy ? planCompressorRecovery(policy, snapshot) : Object.freeze([]),
+		recoveryCategory: (route, effort, identity) => {
+			const matches = policy?.ordinary.filter((definition) => routeMatches(definition, route));
+			if (!policy || !matches?.length) return { kind: "unmatched", reason: "is not in the active pool" };
+			const rated = matches.flatMap((definition) => definition.ratings.filter((rating) => rating.effort === effort)
+				.map((rating) => ({ name: definition.model, rating })));
+			if (rated.length === 0) return { kind: "unmatched", reason: "has no rating at this thinking level" };
+			const match = rated.length === 1 ? rated[0] : rated.find(({ name }) => name === identity);
+			if (!match) return { kind: "unmatched", reason: "matches several definitions without a trusted identity" };
+			const category = categoryForCapability(policy.minimumRatings, match.rating.capability);
+			return { kind: "matched", category: !category || category === "auxiliary" ? "routine" : category };
+		},
+		startupLogicalIdentity: (route) => {
+			const matches = policy?.ordinary.filter((definition) => routeMatches(definition, route));
+			return matches?.length === 1 ? matches[0]?.model : undefined;
+		},
+		publishCompressorProvider: (admission, logicalName, provider) => preferences?.publishCompressorProvider(admission, logicalName, provider) ?? false,
 		publishCompressor: (admission, index) => preferences?.publishCompressor(admission, index) ?? false,
 		resetPreferences: () => preferences?.reset(),
-		validateRoute: async (ctx, route) => {
+		validateCompressor: async (ctx, route) => {
 			const definition = policy?.definitions[route.logicalModel];
 			if (!definition || definition.providers[route.provider] !== route.model) {
 				return { ok: false, kind: "unavailable", reason: "The physical route is not permitted by the active logical model definition." };
@@ -165,12 +228,8 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 				model = undefined;
 			}
 			if (!model) return { ok: false, kind: "unavailable", reason: "The permitted physical route is absent from Pi's model registry." };
-			try {
-				const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
-				if (auth.ok !== true) return { ok: false, kind: "unavailable", reason: "Pi could not resolve credentials for the permitted physical route." };
-			} catch {
-				return { ok: false, kind: "unavailable", reason: "Pi could not resolve credentials for the permitted physical route." };
-			}
+			const credentials = await resolveRouteCredentials(ctx, model);
+			if (!credentials.ok) return credentials;
 			let supported: readonly string[];
 			try {
 				supported = getSupportedThinkingLevels(model);

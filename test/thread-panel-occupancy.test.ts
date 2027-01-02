@@ -20,7 +20,7 @@ async function within<T>(promise: Promise<T>, message: string): Promise<T> {
 	finally { clearTimeout(timer); }
 }
 
-const opts = { timeLimitMinutes: 30, type: "general" as const, model: "luna-6", reason: "Check slot state", task: "Check state", description: "Check the worker" };
+const opts = { timeLimitMinutes: 30, type: "general" as const, model: "luna-6", effort: "max", reason: "Check slot state", task: "Check state", description: "Check the worker" };
 
 function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-panel-state."));
@@ -34,7 +34,11 @@ function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 	});
 	const ctx = {
 		cwd, sessionManager: { getSessionId: () => "thread-panel" },
-		modelRegistry: { find: model, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test-only" }) },
+		modelRegistry: {
+			find: (provider: string, id: string) => (provider === "test" && id === "worker" || recover && provider === "backup" && id === "worker-2") ? model(provider, id) : undefined,
+			hasConfiguredAuth: () => true,
+			getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test-only" }),
+		},
 	} as unknown as ExtensionContext;
 	const manager = new ThreadManager(store, {
 		maxConcurrent, workflow: { asyncThreadScheduling: true, followUpIssues: false, routingRecommendations: false },
@@ -92,7 +96,8 @@ function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 		finally { rmSync(cwd, { recursive: true, force: true }); }
 	});
 	return { manager, internals, store, ctx, opened, end, holding: (id: string) => gates.has(id),
-		start: (signal?: AbortSignal, description = opts.description) => manager.dispatchWithStart({ ...opts, description }, ctx, signal),
+		start: (signal?: AbortSignal, description = opts.description) => manager.dispatchWithStart({ ...opts, description,
+			...(recover ? { model: undefined, effort: undefined, category: "auxiliary" } : {}) }, ctx, signal),
 		independent: () => manager.dispatchIndependent(opts, ctx) };
 }
 test("occupancy uses the generated thread name when there is no description", { timeout: 3000 }, async (t) => {

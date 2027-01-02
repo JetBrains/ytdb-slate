@@ -425,6 +425,8 @@ test("invalid object settings warn and complete real entry startup through eithe
         warnRemovedCacheKeyShards(parsed.cacheKeyShards, warn);
         sanitizeWorkflowConfig(parsed.workflow, warn);
         const api = new Api();
+        const tools = new Map<string, ToolDefinition>();
+        api.registerTool = (tool) => { tools.set(tool.name, tool); };
         const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
           isIdle: () => true,
           sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
@@ -437,9 +439,8 @@ test("invalid object settings warn and complete real entry startup through eithe
           assert.deepEqual(f.warnings, expectedWarnings);
           const loaded = f.load(trusted);
           assert.equal(sanitizeCacheKeyEnabled(loaded.cacheKeyEnabled, () => {}), true);
-          await api.commands.get("slate").handler("effective", ctx);
-          assert.match(f.warnings.at(-1)!, /sol-6\.2/);
-          assert.doesNotMatch(f.warnings.at(-1)!, /Status: blocked|No parent-session runtime/);
+          const prepare = tools.get("thread")!.prepareArguments!;
+          assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.2", effort: null }), { message: "Supply a rated effort for sol-6.2: low, medium, high, xhigh, max." });
         } finally { await api.emit("session_shutdown", {}, ctx); }
       });
     }
@@ -463,20 +464,25 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
       return results.find((result) => result?.systemPrompt !== undefined).systemPrompt as string;
     } finally { await api.emit("session_shutdown", {}, ctx); }
   };
+  f.put(f.project, { router: { models: { replace: [{ model: "luna-6", cautions: ["PROJECT CAUTION"] }] } } });
   const withoutHome = await render(false);
+  const projectCaution = await render(true);
+  f.put(f.project, {});
   const trusted = await render(true);
   f.put(f.home, {});
   const homeEnabled = await render(false);
   assert.equal(homeEnabled, trusted);
-  assert.match(homeEnabled, /Every `thread` call must name logical/);
+  assert.match(homeEnabled, /Choose a category for each action/);
   assert.match(homeEnabled, /Check user-facing prose before delivery/);
   assert.match(homeEnabled, /Follow these interaction requirements:/);
-  assert.doesNotMatch(withoutHome, /Every `thread` call must name logical|Check user-facing prose before delivery|Follow these interaction requirements:/);
+  assert.match(withoutHome, /luna-6: May treat supplied repair context/);
+  assert.doesNotMatch(withoutHome, /PROJECT CAUTION|Check user-facing prose before delivery|Follow these interaction requirements:/);
   const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
-  assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 14464, paths: 5, lines: 86 });
+  assert.deepEqual(metrics(withoutHome), { portable: 10227, paths: 5, lines: 60 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 14582, paths: 6, lines: 103 });
+  assert.match(projectCaution, /luna-6: PROJECT CAUTION/);
 });
 
 for (const [label, home, project, trusted, expected, warnings] of [
@@ -524,10 +530,12 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   f.put(f.home, {
     orchestratorModeDefault: true, orchestratorPromptDocs: ["role.md"], doctrineExtraPath: "extra.md", reviewPerspectivesPath: "role.md",
     writing: { remindTurns: 1, showStatus: true }, workflow: { followUpIssues: true },
-    router: { models: { include: ["sol-6.1"] } },
+    router: { models: { include: ["sol-6.1"], replace: [{ model: "sol-6.1", cautions: ["HOME CAUTION"] }] } },
   });
   writeFileSync(f.project, "{ malformed untrusted project");
   const api = new Api();
+  const workerTools = new Map<string, ToolDefinition>();
+  api.registerTool = (tool) => { workerTools.set(tool.name, tool); };
   const statuses: string[] = [];
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => false,
     isIdle: () => true,
@@ -540,12 +548,12 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   const doctrine = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
   assert.match(doctrine, /HOME ROLE CONTENT/);
   assert.match(doctrine, /HOME EXTRA CONTENT/);
+  assert.match(doctrine, /sol-6\.1: HOME CAUTION/);
   assert.ok(doctrine.includes(join(f.agent, "role.md")));
   assert.match(doctrine, /which deferred items become tracked issues/);
   assert.match(doctrine, /Check user-facing prose before delivery/);
-  await api.commands.get("slate").handler("effective", ctx);
-  assert.match(f.warnings.at(-1)!, /sol-6\.1/);
-  assert.doesNotMatch(f.warnings.at(-1)!, /Status: blocked/);
+  assert.match(doctrine, /Choose a category for each action/);
+  assert.throws(() => workerTools.get("thread")!.prepareArguments!({ timeLimitMinutes: 1, model: "luna-6", effort: null }), { message: "Choose a model in the active pool: sol-6.1." });
   const message = { role: "assistant", content: [{ type: "text", text: "Read the file." }], stopReason: "stop" };
   await api.emit("message_end", { message }, ctx);
   await api.emit("turn_end", { message, toolResults: [] }, ctx);
@@ -556,8 +564,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   f.put(f.home, { orchestratorModeDefault: true, router: null });
   assert.match(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /HOME ROLE CONTENT/);
   await api.emit("session_start", {}, ctx);
-  await api.commands.get("slate").handler("effective", ctx);
-  assert.match(f.warnings.at(-1)!, /Status: blocked/);
+  assert.match(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /Logical model work is blocked.*router must be an object/);
   assert.doesNotMatch(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /HOME ROLE CONTENT/);
   // Trusted project values override the same home view before validation.
   writeFileSync(join(f.cwd, "role.md"), "PROJECT ROLE CONTENT");
@@ -565,9 +572,12 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   f.put(f.project, { orchestratorPromptDocs: ["role.md"], writing: { remindTurns: 2 }, router: { models: { include: ["luna-6"] } } });
   ctx.isProjectTrusted = () => true;
   await api.emit("session_start", {}, ctx);
+  const prepare = workerTools.get("thread")!.prepareArguments!;
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.1", effort: null }), { message: "Choose a model in the active pool: luna-6." });
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "luna-6", effort: null }), { message: "Supply a rated effort for luna-6: off, low, medium, high, xhigh, max." });
   const projectDoctrine = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
   assert.match(projectDoctrine, /PROJECT ROLE CONTENT/);
-  assert.match(projectDoctrine, /\| luna-6 \|/);
+  assert.match(projectDoctrine, /Choose a category for each action/);
   assert.doesNotMatch(projectDoctrine, /\| sol-6\.1 \|/);
   api.messages.length = 0;
   for (let turn = 1; turn <= 2; turn++) {

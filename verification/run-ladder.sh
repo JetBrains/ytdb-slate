@@ -410,25 +410,17 @@ CANON_XHIGH='{
 }'
 
 slatecfg() { printf '%s' "$1" > "$WORK/.pi/slate.json"; }
-logicalcfg() { # target provider, target model, fixed effort, optional extra root fields
-	local provider="$1" model="$2" effort="$3" extra="${4:-}"
+logicalcfg() { # target provider, target model, target effort, optional extra root fields and live effort
+	local provider="$1" model="$2" effort="$3" extra="${4:-}" live="xhigh"
+	if [ "$effort" = off ] || [ "${5:-}" = medium ]; then live=medium; fi
 	cat > "$WORK/.pi/slate.json" <<JSON
 {
-  "router": { "models": { "include": [], "add": [{
-    "model": "ladder", "capabilityRating": 50, "effort": "$effort", "costRating": 50,
-    "preferredProvider": "probe-a", "providers": { "probe-a": "alpha-1", "$provider": "$model" },
-    "guidelines": [], "cautions": []
-  }] } }$extra
-}
-JSON
-}
-sameprovidercfg() {
-	cat > "$WORK/.pi/slate.json" <<'JSON'
-{
   "router": { "models": { "include": [], "add": [
-    { "model": "ladder", "capabilityRating": 50, "effort": "medium", "costRating": 50, "preferredProvider": "probe-a", "providers": { "probe-a": "alpha-1" }, "guidelines": [], "cautions": [] },
-    { "model": "ladder-next", "capabilityRating": 50, "effort": "medium", "costRating": 51, "preferredProvider": "probe-a", "providers": { "probe-a": "alpha-2" }, "guidelines": [], "cautions": [] }
-  ] } }
+    {"model": "ladder", "capabilityRating": 73, "effort": "$live", "costRating": 9,
+     "preferredProvider": "probe-a", "providers": {"probe-a": "alpha-1"}, "cautions": []},
+    {"model": "ladder-next", "capabilityRating": 73, "effort": "$effort", "costRating": 9,
+     "preferredProvider": "$provider", "providers": {"$provider": "$model"}, "cautions": []}
+  ] } }$extra
 }
 JSON
 }
@@ -923,10 +915,10 @@ seed_corrupt() { assert_agent_dir "$AGENT" "write the corrupt settings fixture"
 	printf '%s' '{ "defaultProvider": "probe-a", "defaultModel": ' > "$SETTINGS"; }
 untrustworthy() { # $1 id, $2 seeder-fn, $3 cause-class regex (synonyms, not prose)
 	local id="$1" seeder="$2" frag="$3" on_sw=no off_sw=no present=no
-	logicalcfg probe-c gamma-1 high
+	logicalcfg probe-c gamma-1 high "" medium
 	$seeder; run_gamma_recovery "$id" && on_sw=yes
 	[ -f "$SETTINGS" ] && present=yes
-	logicalcfg probe-c gamma-1 high ', "preserveGlobalModelDefault": false'
+	logicalcfg probe-c gamma-1 high ', "preserveGlobalModelDefault": false' medium
 	$seeder; run_gamma_recovery "$id-off" && off_sw=yes
 	if [ "$on_sw/$off_sw" != yes/yes ]; then fail "$id" "recovery did not switch model and thinking level (guard on=$on_sw off=$off_sw)"
 	elif [ "$present" != yes ] || [ ! -f "$SETTINGS" ]; then fail "$id" "BLOCKER: settings file deleted"
@@ -952,7 +944,7 @@ const iv = setInterval(() => { const n = new Date(); try { utimesSync(t, n, n); 
 EOF
 	runlocked() { # $1 label, $2 knobcfg
 		local switched=no
-		logicalcfg probe-c gamma-1 high "$2"; seed "$CANON_XHIGH"
+		logicalcfg probe-c gamma-1 high "$2" medium; seed "$CANON_XHIGH"
 		assert_agent_dir "$AGENT" "hold the settings lock"
 		rm -rf "$SETTINGS.lock"; node "$LAB/holdlock.mjs" "$SETTINGS" 40000 2>/dev/null & local lp=$!
 		sleep 0.4; run_gamma_recovery "$1" && switched=yes
@@ -1075,13 +1067,13 @@ fi
 
 # G4a same-provider, model-only divergence
 if want G4a; then
-	sameprovidercfg
+	logicalcfg probe-c gamma-1 medium "" medium
 	seed "$CANON"; runfailover G4a-site
-	SITE=$(triple); SITE_SW=no; switch_seen probe-a alpha-2 && SITE_SW=yes
+	SITE=$(triple); SITE_SW=no; switch_seen probe-c gamma-1 && SITE_SW=yes
 	seed "$CANON"; PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe G4a-off "$REPO/extension/model-default.ts" probe-a/alpha-2 0 none --provider probe-a --model alpha-1
 	OFF=$(triple)
 	seed "$CANON"; runprobe G4a "$REPO/extension/model-default.ts" probe-a/alpha-2 0 none --provider probe-a --model alpha-1
-	if [ "$SITE_SW" != yes ]; then fail G4a "the same-provider production failover did not switch"
+	if [ "$SITE_SW" != yes ]; then fail G4a "the production failover did not switch to another provider"
 	elif [ "$SITE" != "probe-a/alpha-1:medium" ]; then fail G4a "the production setter persisted unexpectedly: $SITE"
 	elif [ "$OFF" != "probe-a/alpha-2:medium" ]; then fail G4a "persist:true control did not produce a model-only leak (got $OFF)"
 	elif cmp -s "$OUT/G4a-before.json" "$OUT/G4a-after.json"; then pass G4a "production switch wrote zero bytes; explicit same-provider model-only leak $OFF restored byte-identically"
@@ -1097,7 +1089,7 @@ if want G4b; then
     "enabled": false
   }
 }'
-	logicalcfg probe-c gamma-1 high
+	logicalcfg probe-c gamma-1 high "" medium
 	seed "$NOTHINK"; SITE_SW=no; run_gamma_recovery G4b-site && SITE_SW=yes
 	SITE_HAS=$(python3 -c 'import json,sys;print("yes" if "defaultThinkingLevel" in json.load(open(sys.argv[1])) else "no")' "$SETTINGS" 2>/dev/null)
 	seed "$NOTHINK"; PROBE_SKIP_MODEL=1 PROBE_THINKING=high PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe G4b-off "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
@@ -1230,7 +1222,7 @@ open(sys.argv[1], "wb").write(b"{ " + q + b"defaultProvider" + q + b": " + q + b
 const {readFileSync}=require("fs");
 try{JSON.parse(readFileSync(process.argv[1],"utf8"));console.log("no-parse-error")}
 catch(e){console.log(e.message.includes("\u001b")||e.message.includes("\u0007")?"raw-escapes-in-parse-error":"no-escapes-in-parse-error")}' "$SETTINGS")
-	logicalcfg probe-c gamma-1 high
+	logicalcfg probe-c gamma-1 high "" medium
 	P8_SW=no; run_gamma_recovery P8 && P8_SW=yes
 	ESC=$(python3 -c 'import sys
 lines = open(sys.argv[1], "rb").read().split(b"\n")

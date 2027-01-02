@@ -573,7 +573,7 @@ Three drive modes, chosen per rung:
 | `R8` | the retry budget is bounded: it abandons and reports instead of hanging |
 | `G1` | the **macrotask** yield survives a deep write queue — *with teeth*, see below |
 | `G2` | a transient write failure retries and writes back the ORIGINAL pre-switch reference, never a value re-read after the failed attempt |
-| `G4a` | a same-provider production switch writes zero bytes; its explicit persisted model-only fixture restores |
+| `G4a` | The production switch changes providers and leaves the saved provider, model, and thinking level unchanged. A separate test saves a model change at the same provider and verifies that the guard restores the original bytes. |
 | `G4b` | Main recovery changes model and thinking level without changing the settings bytes or adding an absent thinking level. The explicit persistent switch adds the key with the guard off. The guard restores the original bytes and absence when enabled. |
 | `P5a` | a third party changing **one half** of the provider/model pair ⇒ the whole pair is left alone (no mixed pair pi could never produce) |
 | `P5b` | the same with the pre-switch pair absent — no `defaultModel` left with no `defaultProvider` |
@@ -974,9 +974,9 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
-A clean full run reports 241 expected checks plus the `roster` audit for 242
-result lines. Excluding both original-base checks reports 240 passes and two
-exclusions in the same 242 lines.
+A clean full run reports 240 expected checks plus the `roster` audit for 241
+result lines. Excluding both original-base checks reports 239 passes and two
+exclusions in the same 241 lines.
 
 `test/safe-record-write.test.ts` checks current proof, precedence, delegation,
 occupant protection, creation hash, interrupted edit, retention history, and
@@ -1124,7 +1124,7 @@ reduction, writing and reminder policy, worker prompt plumbing, and the shipped
 workflow contracts.
 
 The logical import guard parses TypeScript and JavaScript references. Its exact
-edge roster must equal the active six-module logical graph. It fails on missing,
+edge roster must equal the active logical graph. It fails on missing,
 duplicate, computed, external, or unreviewed recognized edges and parse errors.
 Recognized edges are static imports, exports, import-equals declarations,
 dynamic imports, and direct `require` calls. Arbitrary loader forms are an
@@ -1239,28 +1239,27 @@ exact current production renders are:
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| shipped logical section | 0 | 7213 | 9 |
-| trusted shipped-default doctrine | 5 | 14464 | 86 |
-| untrusted doctrine | 4 | 2707 | 33 |
-| draft pull requests, shipped policy | 6 | 14534 | 87 |
-| capped workers, shipped policy | 5 | 15811 | 96 |
-| draft plus capped workers | 6 | 15881 | 97 |
-| deferred issues plus capped workers | 5 | 15885 | 97 |
-| routing recommendations plus capped workers | 5 | 15864 | 97 |
-| draft plus deferred issues and capped workers | 6 | 15955 | 98 |
-| draft plus routing recommendations and capped workers | 6 | 15930 | 98 |
-| deferred issues plus routing recommendations and capped workers | 5 | 15938 | 98 |
-| canonical maximal baseline with all workflow options | 6 | 16004 | 99 |
-| maximal baseline with an open change | 6 | 16202 | 100 |
-| maximal baseline with source and legacy root log | 6 | 16432 | 102 |
-| dogfood config, extension roster, issue rule and project review | 6 | 16620 | 124 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 28497 | 100 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 28571 | 101 |
-| same policy plus routing recommendations, source and legacy log | 5 | 28480 | 100 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 28554 | 101 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 28546 | 101 |
-| same boundary composition plus deferred issues | 6 | 28620 | 102 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 34107 | 185 |
+| trusted shipped-default doctrine | 6 | 14582 | 103 |
+| untrusted doctrine | 5 | 10227 | 60 |
+| draft pull requests, shipped policy | 7 | 14652 | 104 |
+| capped workers, shipped policy | 6 | 15929 | 113 |
+| draft plus capped workers | 7 | 15999 | 114 |
+| deferred issues plus capped workers | 6 | 16003 | 114 |
+| routing recommendations plus capped workers | 6 | 15982 | 114 |
+| draft plus deferred issues and capped workers | 7 | 16073 | 115 |
+| draft plus routing recommendations and capped workers | 7 | 16048 | 115 |
+| deferred issues plus routing recommendations and capped workers | 6 | 16056 | 115 |
+| canonical maximal baseline with all workflow options | 7 | 16122 | 116 |
+| maximal baseline with an open change | 7 | 16320 | 117 |
+| maximal baseline with source and legacy root log | 7 | 16550 | 119 |
+| dogfood config, extension roster, issue rule and project review | 7 | 16738 | 141 |
+| shipped policy plus draft, source and legacy log | 7 | 16428 | 117 |
+| same policy plus draft and deferred issues, source and legacy log | 7 | 16502 | 118 |
+| same policy plus routing recommendations, source and legacy log | 6 | 16411 | 117 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 6 | 16485 | 118 |
+| same policy plus draft and routing recommendations, source and legacy log | 7 | 16477 | 118 |
+| same boundary composition plus deferred issues | 7 | 16551 | 119 |
+| valid shipped policy plus 94 capped tools, source and legacy log | 7 | 35497 | 208 |
 
 Complete worker writing guidance measures 1640 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 3583 bytes.
@@ -1274,37 +1273,17 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 3,174-byte project read.
+The charter body is a separate 3,343-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 16,004-character baseline uses all four default logical models,
-all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 16,432 characters.
-Its required five-percent value is 17,254. The 28,624 whole-doctrine ceiling
-keeps that reserve. The exact fixtures cover all eight workflow-option
-combinations.
+The canonical 16,122-character baseline uses all three workflow options and the capped worker roster. With an open change, a direct source folder, and a legacy root log, it measures 16,550 characters. Its required five-percent value is 17,378. The 28,624 whole-doctrine ceiling keeps that reserve. The exact fixtures cover all eight workflow-option combinations.
 
 The cause-neutral paused addendum measures 485 portable characters and 13 lines.
 A context-budget pause names its purpose and measures 496 characters and 12 lines.
 
-Runtime rejection controls are separate. A logical section at exactly 19,400
-portable characters or 105 lines is valid. A section at 19,401 characters or
-106 lines is rejected before work. The four routing-enabled boundary
-compositions and the 28,497-character and 28,571-character feature-off
-compatibility controls include the current change, direct source, and legacy
-root log. They prove that an exact-boundary policy fits the 28,624-character
-whole-doctrine ceiling. The largest boundary composition measures 28,620 characters.
-The equality fixture shortens one tool description by 33 characters and adds a third worker unit.
-A 31-character label on that unit reaches 28,624. A 32-character label reaches 28,625 and fails. These controls are
-not reserve-bearing canonical baselines.
+Six boundary compositions use the shipped policy, the current change, direct source, and legacy root log. The largest composition measures 16,551 characters. The equality fixture uses 61 capped worker tools, one tool with a shorter description, and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
 
-The over-cap counterfactual keeps the shipped logical policy valid and adds 88
-supported capped worker tools. With an open change, source, and legacy log, its
-34,107 portable characters exceed the ceiling by 5,483 characters.
-This transformed fixture replaces the retired six-copy physical model-row shape.
-It does not assume an old per-row or per-tool increment. Removing the whole-
-doctrine comparison makes the counterfactual pass and therefore breaks the
-check.
+The over-cap control adds 94 capped worker tools to the valid shipped policy. With an open change, source, and legacy log, it measures 35,497 characters. The whole-doctrine ceiling rejects that fixture.
 
 Exact literals are maintenance tripwires. A changed fixture requires a fresh production render.
 Update matching copies in `docs/context-budget.md` (including the phase-row table),
@@ -1312,21 +1291,13 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/doctrine-contract.test.ts`, `test/config-loading.test.ts`,
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
-The logical limits remain 19,400 characters and 105 lines. The all-tail limit
-remains 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
+The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
 
-See [What the always-loaded doctrine costs the budget](../docs/context-budget.md#what-the-always-loaded-doctrine-costs-the-budget)
-for the shipped model policy section limits. A fifth default model needs a new user approval.
-
-For the comparison with the fixed earlier commit, both sides receive the same
-candidate shipped policy input. The earlier code uses explicit default membership and adds candidate definitions
-that it does not define. Trusted project configuration supplies these rows. A check requires equal resolved ordinary policy rows in the same order.
-The check compares model names, both ratings, effort, preferred providers,
-permitted provider routes, guidelines and cautions. It excludes source metadata.
-This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 2389 added portable characters in the full doctrine.
-The reduced doctrine allows no growth. Separate controls reject excess text
-added per caution row or only when several rows appear.
+The historical comparison matches model names and permitted provider routes.
+The full comparison adds only the measured routing growth and three characters for the category pointer to its 2,389-character allowance.
+The reduced comparison permits no growth outside the routing rule.
+Separate tests verify the routing limits at equality and first excess.
+A separate control rejects excess growth that appears only in the paused prompt.
 
 ## Workflow rule reader
 
@@ -1543,12 +1514,12 @@ The long work rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 181,614 bytes with publishing off and 193,126 with publishing on.
 Publishing-off ordinary maximum limits are 217,723 bytes in phases 2–4 and 269,770 in phases 5–6.
-The nested research resume maxima are 226,444 bytes with publishing off and 237,956 with publishing on.
+The nested research resume maxima are 226,588 bytes with publishing off and 238,100 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 94,390 bytes in phase 1, 130,499 in phases 2–4 and 154,663 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 229,235 bytes in phases 2–4 and 281,282 in phases 5–6.
-Publishing-off ordinary research measures 94,312 required and 181,291 maximum bytes.
+Publishing-off ordinary research measures 94,383 required and 181,464 maximum bytes.
 The separate child research reservation limits are 94,390 required and 181,614 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -2871,14 +2842,11 @@ site:
   `NOT_CHECKED` lines contain only checker-owned literals, closed rule data,
   fixed reasons, and computed numbers. No other source text reaches the report.
 
-The category sanitizer follows `mode.ts`'s `cell()` rule: strip `Cc`, `Cf`, `Zl`,
-`Zp` and `Cs`, which covers ESC/BEL/BS, bidi overrides, Unicode separators and
-lone surrogates. It is repeated locally rather than imported because this file
-must stay a plain-Node command with zero dependencies; importing `mode.ts` would
-pull TypeScript and the pi SDK into it. `cell()` also strips `|` for its table
-grammar. A writing report has no pipe grammar, so that one grammar-specific
-character is not part of this sanitizer; the Unicode safety categories are the
-same in intent.
+The report sanitizer removes Unicode control and format characters, line and
+paragraph separators, and lone surrogates. The command uses a local filter so
+it needs only Node. In contrast, `sanitizeForDoctrine` in `mode.ts` replaces a
+fixed set of control and Markdown characters, including `|`, with spaces.
+It then collapses whitespace and caps the length.
 
 Each excerpt is at most **2000 characters, including its two framing
 characters**. Longer excerpts keep equal-sized head and tail sections with a

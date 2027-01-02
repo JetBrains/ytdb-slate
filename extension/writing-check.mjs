@@ -46,11 +46,9 @@ export const REGULAR_FILE_OPEN_FLAGS = fs.constants.O_RDONLY | fs.constants.O_NO
 
 const EXCERPT_OPEN = '⟦';
 const EXCERPT_CLOSE = '⟧';
-// Same categories as mode.ts cell(): controls (including ESC, BEL and BS),
-// format characters (including bidi overrides), Unicode line/paragraph
-// separators, and lone surrogates. The modules must stay independent: this is a
-// plain Node command and importing mode.ts would pull the pi SDK and TypeScript
-// into it. The shared INTENT is kept explicit here instead.
+// Like sanitizeForDoctrine in mode.ts, this filter removes control characters.
+// It also removes format characters, line and paragraph separators, and lone
+// surrogates. The filter stays local so the command needs only Node.
 const REPORT_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]+/gu;
 
 function visibleReportText(value) {

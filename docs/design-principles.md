@@ -276,7 +276,7 @@ A matching document hash and a passing rule reference check do not prove consist
 A rule gains a duty when it requires a new action or check, or requires an existing one in a new case.
 A condition that only narrows a duty adds no duty.
 Orchestrator instructions are all rule text that Slate adds to the orchestrator prompt, from any source file.
-Lists of models, with their guidelines and cautions, and lists of tools are data, not rules.
+Lists of models, with their ratings and cautions, and lists of tools are data, not rules.
 A wording correction requires no move.
 
 ::dp-worker-instructions Put instructions that only a worker needs into a separate worker-only document.
@@ -414,16 +414,16 @@ Deletion permits a fresh default.
 An external rewrite to the same string cannot be detected.
 Shutdown does not restore an earlier value.
 
-Repo-local note (not from the report): **logical-model routing and recovery** applies P10 discipline to provider spend.
-Each bounded action names a provider-free logical model and a reason.
-The immutable parent-session policy fixes effort, exact physical permissions, ratings, guidance, cautions, and common recovery order.
+Repo-local note (not from the report): **Model routing and recovery** applies P10 discipline to provider spend.
+Each bounded action names a category, or a concrete logical model with its thinking level, and a reason.
+The immutable parent-session policy fixes ratings, category minimums, the price range, exact physical permissions, cautions, and common recovery order.
 Pi owns discovery, authentication, and execution.
 Slate owns no provider alias rule.
 
 The policy separates enforced facts from orchestrator judgment.
-Code enforces exact permissions, complete definitions, fixed effort, trust, critical-error blocking, and bounded recovery.
-The orchestrator judges action fit and advisory guidance.
-A track with no proved focus area uses the same ordinary selection rule.
+Code enforces exact permissions, complete definitions, variant selection, trust, critical-error blocking, and bounded recovery.
+The orchestrator judges which category an action needs.
+A track with no proved focus area uses the same routing rule.
 `model-routing.md` owns the complete configuration and recovery contract.
 
 Repo-local note (not from the report): the P7 recursion guard denies Slate's own tools to every worker.
@@ -555,12 +555,13 @@ Slate supplies doctrine each turn and rationale on demand:
   The doctrine summarizes P1 to P10 and the review discipline in `review-rules.md`.
   It also points to the shipped workflow in `track-workflow.md`.
 
-  When Slate configuration is permitted, the doctrine also includes rules for logical models, writing, and design.
+  The doctrine includes the model routing rule in every project.
+  When Slate configuration is permitted, the doctrine also includes rules for writing and design.
   Configuration is permitted for trusted projects or when the loader supplies home-only configuration.
   An untrusted project cannot supply these settings.
 
   [context-budget.md](context-budget.md) records sizes and configuration.
-  The logical-model rule lists each ordinary model.
+  The routing rule lists the cautions of each model in the active pool.
   Portable character counts omit the installed document directory.
   The document distinguishes runtime limits from test baselines.
 - **Tier 2 — on demand.**

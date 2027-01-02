@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -48,7 +48,7 @@ const logicalRuntime = createLogicalRuntime({ trusted: true, projectConfig: { ro
   models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "anthropic", providers: { anthropic: "claude-sonnet-5-5" } }] },
   compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] },
 } } });
-const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateRoute: async () => ({ ok: true } as const) }), { enabled: false, maxRetries: 0, baseDelayMs: 0 });
+const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateCompressor: async () => ({ ok: true } as const) }), { enabled: false, maxRetries: 0, baseDelayMs: 0 });
 const messages: unknown[] = [];
 const subscribers = new Set<(event: unknown) => void>();
 const session = {
@@ -125,12 +125,15 @@ await assert.rejects(
   ),
   (error: unknown) => {
     assert.equal(
-      String(error).replace(/ Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u, ""),
-      "Error: Thread t1 failed: all permitted logical recovery routes were exhausted. Slate could not store episode t1.e1: slate refused an artifact file because that path is not a regular file.",
+      String(error).replace(/^Error: Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.\n/u, ""),
+      ["Slate could not store episode t1.e1: slate refused an artifact file because that path is not a regular file.",
+        "No usable variant remains in category auxiliary.",
+        "Failed after retries: fixture | test | worker | off.",
+        "Ask the user before using a higher category."].join("\n"),
     );
-    assert.match(String(error), /all permitted logical recovery routes were exhausted/);
+    assert.match(String(error), /^No usable variant remains in category auxiliary\.$/m);
     assert.match(String(error), /not a regular file/);
-    assert.match(String(error), /Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u);
+    assert.match(String(error), /^Error: Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.\n/u);
     assert.equal(String(error).includes(root), false);
     return true;
   },

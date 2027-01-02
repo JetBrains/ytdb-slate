@@ -634,7 +634,7 @@ test("implementer receives its report path and approved method with and without 
       };
     } }) as unknown as ThreadManager);
   assert.ok(thread);
-  const call = { timeLimitMinutes: 30, name: "implementation", type: "implementer", task: "Make the fix", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "routine" };
+  const call = { timeLimitMinutes: 30, name: "implementation", type: "implementer", task: "Make the fix", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", effort: "high", reason: "routine" };
   const missing = await thread.execute("id", call, undefined, undefined, {});
   assert.equal(missing.isError, true);
   assert.match(missing.content[0]?.text ?? "", /requires trackNumber/);
@@ -752,7 +752,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
   for (const source of [false, true]) for (const role of ["Implementer", "Fixer"]) {
     store.sourceChange = source ? "change-20261004T000000Z-" + "d".repeat(32) : undefined;
     const task = role === "Fixer" ? "Agentic-review fix" : "Make the fix";
-    assert.notEqual((await thread!.execute("id", { timeLimitMinutes: 30, type: "implementer", task, description: "Make the fix.", longDescription: "Run the fixture to verify the result.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {})).isError, true);
+    assert.notEqual((await thread!.execute("id", { timeLimitMinutes: 30, type: "implementer", task, description: "Make the fix.", longDescription: "Run the fixture to verify the result.", trackNumber: 3, model: "sol-6.1", effort: "high", reason: "routine" }, undefined, undefined, {})).isError, true);
     assertMapMethod(rendered);
     assertReportMethod(rendered);
     assert.doesNotMatch(rendered, /record-write-pending\.md|RECORD_WRITE_PENDING_DOC/);
@@ -829,7 +829,7 @@ test("dispatch validates original and changed identifiers through real Pi prepar
   assert.match(identifierParameter.description, /Each component is 1 through 9007199254740991, without leading zeros/);
   const tool = { ...definition, execute: (id: string, args: unknown, signal: AbortSignal | undefined, update: unknown) =>
     (definition as unknown as Tool).execute(id, args, signal, update, {}) } as AgentTool;
-  const call = { timeLimitMinutes: 30, type: "implementer", task: "work", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "test" };
+  const call = { timeLimitMinutes: 30, type: "implementer", task: "work", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", effort: "high", reason: "test" };
   const invoke = (args: Record<string, unknown>, hook?: (context: any) => Promise<void>) => runToolCall(
     { type: "toolCall", id: "test", name: "thread", arguments: args as never },
     { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall: hook ? async (context) => { await hook(context); return undefined; } : undefined },
@@ -950,7 +950,7 @@ for (const event of ["session_start", "session_shutdown"]) {
       await operation;
       throw new Error("held operation finished");
     };
-    const worker = f.tools.get("thread")!.execute("held", { timeLimitMinutes: 30, type: "general", task: "held ordinary work", description: "Hold the worker.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
+    const worker = f.tools.get("thread")!.execute("held", { timeLimitMinutes: 30, type: "general", task: "held ordinary work", description: "Hold the worker.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", effort: "high", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
     await started;
     f.session("fork-owner");
     let finished = false;
@@ -997,11 +997,12 @@ test("close checks live ownership before saving and dispatch rejects captured dr
   await f.start("resume"); await f.action("start");
   t.mock.restoreAll();
   const runtime = createLogicalRuntime({ trusted: true });
-  const opts = { timeLimitMinutes: 30, model: "luna-6", reason: "close ordering", type: "general" as const, task: "close ordering" };
+  const opts = { timeLimitMinutes: 30, model: "luna-6", effort: "max", reason: "close ordering", type: "general" as const, task: "close ordering" };
+  const dispatchContext = { ...f.ctx, modelRegistry: { find: (provider: string, id: string) => ({ provider, id, reasoning: true, thinkingLevelMap: { max: "max" } }), hasConfiguredAuth: () => true } } as unknown as ExtensionContext;
   for (const phase of ["validation", "first-yield", "closed"]) {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const route = Object.freeze({ ...runtime, async validateRoute() {
+    const route = Object.freeze({ ...runtime, async validateVariant() {
       if (phase === "validation") await gate;
       return { ok: true } as const;
     } });
@@ -1009,7 +1010,7 @@ test("close checks live ownership before saving and dispatch rejects captured dr
     const change = store.currentChange;
     const controller = new AbortController(); controller.abort();
     if (phase === "closed") await f.action("close");
-    const action = manager.dispatch(opts, f.ctx, controller.signal);
+    const action = manager.dispatch(opts, dispatchContext, controller.signal);
     const rejected = assert.rejects(action, phase === "validation" ? /changed during action validation/ : /cancelled before/);
     if (phase === "validation") { await f.action("close"); release(); }
     if (phase === "first-yield") {

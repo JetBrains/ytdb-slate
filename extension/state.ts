@@ -10,6 +10,7 @@
 import { closeSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isModelCategory, type ModelCategory } from "./logical-model-categories.ts";
 import { isLogicalModelName, type LogicalModelEffort } from "./logical-model-definitions.ts";
 /** Compatibility name for Pi's complete thinking-level vocabulary. */
 export type ThinkingLevel = LogicalModelEffort;
@@ -136,6 +137,7 @@ export interface ThreadRecord {
 	transcriptWarnings?: string[];
 	task?: string;
 	taskPrefixLength?: number;
+	category?: ModelCategory;
 	selectedModel?: string;
 	selectedEffort?: string;
 	finalTimeMs?: number;
@@ -165,6 +167,7 @@ export interface EpisodeRecord {
 	reason?: string;
 	/** Provider-free logical action selection. Absent on episodes written before logical routing. */
 	logicalModel?: string;
+	category?: ModelCategory;
 	/** The model requested for this action, before failover. */
 	requestedModel?: string;
 	/** The effort requested for this action, before failover or provider clamping. */
@@ -584,6 +587,7 @@ export const ADOPTED_THREAD_FIELDS = {
 	transcriptWarnings: true,
 	task: true,
 	taskPrefixLength: true,
+	category: true,
 	selectedModel: true,
 	selectedEffort: true,
 	finalTimeMs: true,
@@ -604,6 +608,7 @@ export const ADOPTED_EPISODE_FIELDS = {
 	file: true,
 	reason: true,
 	logicalModel: true,
+	category: true,
 	requestedModel: true,
 	requestedEffort: true,
 	model: true,
@@ -719,6 +724,7 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		return parsed;
 	};
 	const tools = keep("tools", t.tools, stringList(t.tools));
+	const category = keep("category", t.category, isModelCategory(t.category) ? t.category : undefined);
 	const parsedEpisodeId = keep("episodeId", t.episodeId, str(t.episodeId));
 	const episodeId = parsedEpisodeId === undefined || parsedEpisodeId === slateEpisodeId(id) ? parsedEpisodeId : undefined;
 	if (parsedEpisodeId !== undefined && episodeId === undefined) {
@@ -751,6 +757,7 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		...(t.description === undefined ? {} : { description: keep("description", t.description, threadDescription(t.description)) }),
 		status: adoptedStatus,
 		type,
+		...(category === undefined ? {} : { category }),
 		model: keep("model", t.model, str(t.model)),
 		// A `cacheKeyShard` from an older snapshot is NOT named here on purpose. It is
 		// obsolete routing metadata, so adoption drops it in silence while every other
@@ -821,6 +828,7 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 	const compactionUsage = keep("compactionUsage", e.compactionUsage, nestedUsage("compactionUsage", e.compactionUsage));
 	const reason = keep("reason", e.reason, sanitizeDispatchReason(e.reason));
 	const logicalModel = keep("logicalModel", e.logicalModel, isLogicalModelName(e.logicalModel) ? e.logicalModel : undefined);
+	const category = keep("category", e.category, isModelCategory(e.category) ? e.category : undefined);
 	const requestedModel = keep("requestedModel", e.requestedModel, isModelSpec(e.requestedModel) ? e.requestedModel : undefined);
 	const requestedEffort = keep("requestedEffort", e.requestedEffort, isThinkingLevel(e.requestedEffort) ? e.requestedEffort : undefined);
 	const built: EpisodeRecord = {
@@ -833,6 +841,7 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 		file,
 		...(reason !== undefined ? { reason } : {}),
 		...(logicalModel !== undefined ? { logicalModel } : {}),
+		...(category === undefined ? {} : { category }),
 		...(requestedModel !== undefined ? { requestedModel } : {}),
 		...(requestedEffort !== undefined ? { requestedEffort } : {}),
 		...(keep("model", e.model, str(e.model)) !== undefined ? { model: str(e.model) } : {}),

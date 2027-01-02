@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import test from "node:test";

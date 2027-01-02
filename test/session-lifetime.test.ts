@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "luna-6", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "luna-6", effort: "max", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

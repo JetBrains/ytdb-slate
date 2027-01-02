@@ -6,7 +6,7 @@ import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONFIRMED_OPENAI_MODELS } from "../extension/context-window-check.ts";
 import slateExtension from "../extension/index.ts";
-import { SHIPPED_LOGICAL_MODELS } from "../extension/logical-model-definitions.ts";
+import { SHIPPED_RATED_MODELS } from "../extension/logical-model-definitions.ts";
 import { SLATE_STATE_FORMAT } from "../extension/state.ts";
 import { writeProjectModel } from "../extension/startup-summary.ts";
 
@@ -306,7 +306,7 @@ test("a notice failure does not stop startup or mode activation", { timeout: 100
 
 test("every shipped OpenAI route has a confirmed limit or a recorded exception", () => {
 	const noConfirmedLimit: ReadonlySet<string> = new Set();
-	for (const logical of SHIPPED_LOGICAL_MODELS) {
+	for (const logical of SHIPPED_RATED_MODELS) {
 		const id = logical.providers.openai;
 		if (id) assert.ok(CONFIRMED_OPENAI_MODELS.has(id) || noConfirmedLimit.has(id), id);
 	}
