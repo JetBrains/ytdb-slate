@@ -507,7 +507,7 @@ const descriptionGuidanceMaximumDelta = -124;
 const categoryRuleDelta = -6634;
 // Scoped change to the measured reads, not an increase to the phase limits.
 const routingReadDelta = (key: string, side: number) =>
-  6702 - 47 + (side === 1 ? 102 + (/^[7-9] /.test(key) ? 1533 : 0) : 0);
+  6723 - 47 + (side === 1 ? 102 + (/^[7-9] /.test(key) ? 1533 : 0) : 0);
 const handoffTextDelta = [-78, -199] as const;
 const longWorkTextDelta = 959;
 const phaseTextDelta = (key: string, side: number) =>
@@ -1090,7 +1090,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     sources[documentName(exported[id]!)] = union(entries.flatMap((r) => sections(source(id), r[4]))).map(([a, b]) => source(id).slice(a, b)).join("");
   }
   const doctrines = await Promise.all([render(false), render(true)]);
-  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [14731, 14801]);
+  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [14752, 14822]);
   doctrines.forEach((text, i) => { sources[`doctrine-${i}`] = text; });
   sources["review-write-scope.md"] = source("REVIEW_WRITE_SCOPE_DOC");
   sources["maps.md"] = source("MAPS_DOC").split("\n").find((line) => line.includes("for shared forms."))!;
@@ -1203,7 +1203,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 94333, maximumBytes: 181414, withFivePercentReserve: [99050, 190485] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 94354, maximumBytes: 181435, withFivePercentReserve: [99072, 190507] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);

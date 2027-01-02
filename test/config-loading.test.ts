@@ -480,8 +480,8 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
-  assert.deepEqual(metrics(withoutHome), { portable: 10177, paths: 5, lines: 60 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 14532, paths: 6, lines: 103 });
+  assert.deepEqual(metrics(withoutHome), { portable: 10198, paths: 5, lines: 60 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 14553, paths: 6, lines: 103 });
   assert.match(projectCaution, /luna-6: PROJECT CAUTION/);
 });
 
