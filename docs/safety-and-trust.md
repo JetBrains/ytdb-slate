@@ -211,7 +211,10 @@ The filter does not verify the meaning of the text.
 A category groups models and thinking levels by capability.
 When Slate assigns a worker action or recovers the main session, a usable provider in its category can receive the request content.
 With a Gemini credential in Pi, this can include Google under the default pool.
-See [model routing](model-routing.md#shipped-definitions) for the default pool and how to limit it.
+See [Pool membership](model-routing.md#pool-membership) for how to limit the pool.
+The compressor summarizes completed worker actions. It uses its own model list, `router.compressor.models`.
+If that list contains a usable Google model, the compressor can send it content even when you exclude both Gemini models from the worker pool.
+The shipped compressor list contains no Google model.
 
 Slate excludes untrusted project Slate configuration and content selected through that configuration. Home preferences remain active, including documents and host extensions selected by those preferences. A home document path can point into a working tree, so select those paths carefully.
 

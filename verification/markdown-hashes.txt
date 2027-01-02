@@ -20,9 +20,9 @@ fa42a491b0a03e9a03c8b69ea08e193e6d0d4cd0f92a573a875cb0a4e6a4f5d6  README-GUIDELI
 
 7e7200b4c449732d85347c8d1c3f9c822920f62f5e93afecc06722a194eef85a  docs/change-records.md
 
-bb541a236475afc34eefc404a4f0cdbaccb5f92bb2ae16547162956422afff21  docs/configuration.md
+9123fba9e0f9f47d186e0ee641bcd62b55fd55177a4fcc6de878ab6f4d89db12  docs/configuration.md
 
-6a5a23d793c32a1d9a73e3edd295e854c1375aa0e13a0678ba36422ca02c86e2  docs/context-budget.md
+8ddfbd03ebcac5375946b2483aab0f9844b9cce3d30b8de7cb574e9283650522  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -32,11 +32,11 @@ dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-fo
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
-d998956fce667681979e116f2ffb23909efd604e18594a78276cc799c8c974bc  docs/failed-implementation.md
+73706cc5f86441ed4aec3ab11e2b8f8bad8316ac31aaeab5ed9721ef76a10133  docs/failed-implementation.md
 
 6bd983c57774223aa56b05bddd6c8ad94812ed1f7dbe2c1bce53e9e3847082dd  docs/maps.md
 
-68ca70e7e4008e802f1dfaee2ddc9bbbad9df3384da486432e46494b9d17f1e7  docs/model-routing.md
+5e0f3810a1918db86810dcf95fb22863589e063f00827f8b94ce235391d1c66d  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -80,7 +80,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-3c170ea32f626fa9b24d4c30b0ce4fd692e83ead1872bf782de7219e50430ddf  docs/safety-and-trust.md
+601b560c61f70cfe20b3ce05ed7db12a901a9141295cee8b96711dd82de1ce79  docs/safety-and-trust.md
 
 6ebaf29baf45a09a86fd9e261cd6cd05e37e224ea65a50c659cb8abe717e1232  docs/track-workflow.md
 
@@ -102,4 +102,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-0c3d993663a34444a78c3dafb2b32dbf60ff12ef221e8fde7d5a1349898ebf74  verification/README.md
+b421a455d171e4c90515935e2dcf7337c3d9ba62ae2a17e75c8104651011ce96  verification/README.md

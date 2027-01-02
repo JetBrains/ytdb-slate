@@ -129,10 +129,11 @@ export const limits = {
 };
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
-  {"source":"doctrine-0","target":"failed-implementation.md","context":"2191798f863fbab4abe10b47aa72e8eff13f5ed66085da9036d20169bdcc7353","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
-  {"source":"doctrine-1","target":"failed-implementation.md","context":"2191798f863fbab4abe10b47aa72e8eff13f5ed66085da9036d20169bdcc7353","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
-  {"source":"failed-implementation.md","target":"track-workflow.md","context":"9206509fbd8e2749dfc1449ff5ed2f3d509222804b9ff007ffe904130d327df0","count":1,"reason":"This workflow is already required in phase 1."},
+  {"source":"doctrine-0","target":"failed-implementation.md","context":"2f5f08808b77f1519f273f2cebc239b1c7f02b9f54968fbc23ca27887cf79450","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
+  {"source":"doctrine-1","target":"failed-implementation.md","context":"2f5f08808b77f1519f273f2cebc239b1c7f02b9f54968fbc23ca27887cf79450","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
+  {"source":"failed-implementation.md","target":"track-workflow.md","context":"5fb5fd9a1c1e467ad1901b765144e4dab77a54d298e5dd228c9e1319247f6069","count":1,"reason":"This workflow is already required in phase 1."},
   {"source":"failed-implementation.md","target":"failed-implementation.md","context":"8d75555a353c3ee39fb2547c37151f96cd9e02169598a9979095b6e4cf4e84a4","count":1,"reason":"This rule reference points to the same procedure."},
+  {"source":"failed-implementation.md","target":"user-notes.md","context":"c774f9150710ee981f316f4973e130a6b3429e7702ef80b778a296ac2f9a4421","count":1,"reason":"The user notes are already required in phase 7."},
   {"source":"failed-implementation.md","target":"review-rules.md","context":"ba9c41b1cec3c2eaec1b97a1e3b0c3598deefa2edd157af892d2478841647fdc","count":1,"reason":"The review rules are already required in phase 5."},
   {"source":"design-principles.md","target":"design-principles.md","context":"620408b5186c5874573b01b92f70c4805b8f69959f46c5773c0b7dcdc9666236","count":1,"reason":"Same-document scope definition, no additional orchestrator read duty."},
   {"source":"design-principles.md","target":"track-workflow.md","context":"8b73812f012a24c357676e29a5c068bc8aa483222e2c3b1bbe91b6d69bbdf62c","count":1,"reason":"Rule reference to the workflow already required in phase 1."},

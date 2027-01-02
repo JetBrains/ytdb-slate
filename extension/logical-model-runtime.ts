@@ -1,6 +1,6 @@
 import { MODEL_CATEGORIES, categoryForCapability, selectCategoryVariant, type ModelCategory, type ModelVariant } from "./logical-model-categories.ts";
 import { buildRoutingRule } from "./routing-rule.ts";
-import { sanitizeForNotify } from "./notify.ts";
+import { sanitizeForNotify, stripInvisibleFormatting } from "./notify.ts";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -119,7 +119,7 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 	const { warnings } = resolution;
 	for (const warning of warnings) input.warn?.(warning);
 	const rule = resolution.policy && buildRoutingRule(resolution.policy);
-	const criticalErrors = rule && "error" in rule ? Object.freeze([rule.error]) : resolution.errors;
+	const criticalErrors = Object.freeze((rule && "error" in rule ? [rule.error] : resolution.errors).map(stripInvisibleFormatting));
 	const policy = rule && "text" in rule ? resolution.policy : undefined;
 	const preferences = policy ? new RecoveryPreferences(policy) : undefined;
 	const ownership = input.ownership ?? new RecoveryOwnership();

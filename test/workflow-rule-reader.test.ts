@@ -239,7 +239,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "ws-review-reporting", "ws-review-criteria",
     ]],
     ["docs/diagram-rules.md", ["diagram-title", "diagram-arrows", "diagram-types", "diagram-size", "diagram-style"]],
-    ["docs/failed-implementation.md", ["fi-failure-count", "fi-investigation", "fi-sequence", "fi-limits", "fi-later"]],
+    ["docs/failed-implementation.md", ["fi-investigation", "fi-sequence", "fi-limits", "fi-later"]],
     ["docs/maps.md", ["map-diagram-placement", "map-diagram-rules", "map-reader"]],
     ["docs/design-format.md", [
       "design-diagram-rules", "design-alternatives", "design-goal-boundary", "design-reader", "design-report-changes",
@@ -256,7 +256,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 78);
+  assert.equal(owners.length, 77);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
@@ -273,10 +273,9 @@ test("the separation, routing, and changed review rules match their exact text",
   const { rules } = readWorkflowRules(process.cwd());
   const expected = {
     "dp-separation-scope": "81ccf651db700f1ee591e4bf422f12354841496136d3b989f6a0e13526230442",
-    "fi-failure-count": "f0c8361e1e9a38b203ee8c69a307e6fbc6c82eb0033dd4946e04b9ab33abd241",
-    "fi-investigation": "ba2354a1363ad116a68a3a4adb9430d856c50843bde0f085e1342a4ae79ffaea",
-    "fi-sequence": "b9c1d404403a25e981d9f540abeeedc9512ec260e38f4df880945531d5cb316f",
-    "fi-limits": "3d38bb5c3ee3e965ef24865fdf060dfced8a01e4be20f0d0cbb6f04ca89f29aa",
+    "fi-investigation": "f06d4893d4f0050fe686b0eb3ae60c24e798fccf2bc626ad585de5fbde1cb86f",
+    "fi-sequence": "419274ba73ef0f0eaf357d0d4d89a237a7db736e4e5e96384ecda355fe316cfd",
+    "fi-limits": "41014973aa6a134fe12efa58c72f0b16ba45361e9c4c4974f4dfd0cbc0ceed69",
     "fi-later": "00927fb9e9dc26df1ecfe9a5cd976e37a2cbcbe96b81e7793c86e0de4978a760",
     "tw-no-area-category": "ee9a0e16d86e927a27a0923016027ddb383c29cca493a546c7cbcbfd133c5e24",
     "tw-routing-advice-order": "5fbcbf04d24327dcf4285d7ea6c11a04babfb8705854c66677d06b362d3ccd58",

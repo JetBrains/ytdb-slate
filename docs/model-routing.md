@@ -2,8 +2,9 @@
 
 Slate uses a category to select a model for a worker action.
 A category groups variants by the capability an action needs.
-A variant is one model from one provider at one thinking level.
+A thinking level is a setting for how much reasoning a model can use. The call field is `effort`.
 A provider is the service that Pi calls to run a model.
+A variant is one model from one provider at one thinking level.
 A logical name is the Slate name for a model, independent of the provider.
 The active pool is the ordered list of logical models enabled for worker actions.
 
@@ -91,6 +92,25 @@ The answer holds for the session.
 If no category is usable, check the registry, thinking levels and credentials.
 
 ## Shipped definitions
+
+Each row gives the exact provider and Pi model identifier for one permitted route.
+
+| logical model | provider | Pi model identifier |
+| --- | --- | --- |
+| `luna-6` | `openai` | `gpt-6-luna` |
+| `claude-sonnet-5.5` | `anthropic` | `claude-sonnet-5-5` |
+| `sol-6.1` | `openai` | `gpt-6.1-sol` |
+| `gemini-3.8-flash` | `google-vertex` | `gemini-3.8-flash` |
+| `claude-opus-5.5` | `anthropic` | `claude-opus-5-5` |
+| `gpt-6-astra` | `openai` | `gpt-6-astra` |
+| `fable-5-2` | `anthropic` | `claude-fable-5-2` |
+| `sol-6.2` | `openai` | `gpt-6.2-sol` |
+| `astra-6.2` | `openai` | `gpt-6.2-astra` |
+| `astra-6.3` | `openai` | `gpt-6.3-astra` |
+| `opus-5-6` | `anthropic` | `claude-opus-5-6` |
+| `sonnet-5-6` | `anthropic` | `claude-sonnet-5-6` |
+| `gemini-4-neon` | `google` | `gemini-4-neon` |
+| `gemini-helium` | `google` | `gemini-helium` |
 
 Capability is a Slate estimate on a scale from 1 through 100.
 Cost is an estimate in US dollars per finished benchmark task.
@@ -204,15 +224,16 @@ Flash uses this caution: `Relies too much on passing tests and exact-size assert
 
 ## Configuration
 
-Slate reads [home and project settings](configuration.md) and resolves one policy for the session.
-Home settings override shipped defaults. Trusted project settings override home settings.
+Slate merges [home and trusted project settings](configuration.md) before it resolves one policy for the session.
+Trusted project settings override home settings.
 An untrusted project contributes no settings. Its orchestrator receives the routing rule with the home policy or shipped defaults.
 Restart the session after you edit settings.
 An invalid permitted file or policy blocks model work, even if the other file is valid.
 
 Set `router.minimumRatings` to an object with category names as keys and integers from 1 through 100 as values.
-Omitted categories keep their shipped minimums.
-The effective values must rise strictly from auxiliary to critical.
+A category that the project omits keeps its home value.
+The shipped minimum fills a category only when neither file sets it.
+Check that the effective values still rise strictly from auxiliary to critical. Otherwise, the policy blocks model work.
 Set `router.priceRange` to a finite number in US dollars, zero or more.
 
 ```json
@@ -318,7 +339,11 @@ Slate accepts and ignores compatibility keys `modelFailover`, `episodeModel`, ar
 ## Prompt limits and current choices
 
 The routing rule appears in every orchestrator prompt.
-Slate renders one caution line per active model with caution text. It filters line breaks, invisible control characters and Markdown structure from names and cautions.
+Slate renders one caution line per active model with caution text.
+Slate removes invisible formatting characters from model names, cautions and policy errors.
+The same filter replaces unpaired surrogates with spaces. A surrogate is one part of a two-part character code.
+Slate also replaces line breaks, other control characters and Markdown markers in model names and cautions.
+Slate removes leading list and rule markers only from cautions.
 The rule may contain at most 19,400 portable characters and 105 lines.
 Slate counts the rule without its number or leading line break and counts only the filename of the installed procedure document.
 Slate cuts no rule text to meet the limit.
@@ -359,7 +384,7 @@ A single provider offers no cross-provider failover.
 
 A permanent provider refusal ends the current action and produces a report starting with `Variant refused:`.
 If the report names a usable variant at another provider in the same category, use the concrete form only as the report directs.
-For a credential, payment or access refusal, tell the user before continuing.
+For a credential, payment or access refusal, you may continue with the named variant. Tell the user about the refusal.
 For a content refusal, an unclear reason or no alternate variant, ask the user how to continue.
 Do not return to the provider that refused the same task.
 A permanent refusal does not clear category memory, so the provider normally remains the first choice for later category calls.

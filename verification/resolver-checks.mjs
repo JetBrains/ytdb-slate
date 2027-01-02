@@ -1447,14 +1447,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			trusted: { portable: 14553, lines: 103, paths: 6 },
-			untrusted: { portable: 10198, lines: 60, paths: 5 }, draft: { portable: 14623, lines: 104, paths: 7 },
-			extensions: { portable: 15900, lines: 113, paths: 6 }, allTails: { portable: 15970, lines: 114, paths: 7 },
-			followUp: { portable: 15974, lines: 114, paths: 6 }, routing: { portable: 15953, lines: 114, paths: 6 },
-			draftFollowUp: { portable: 16044, lines: 115, paths: 7 }, draftRouting: { portable: 16019, lines: 115, paths: 7 },
-			followUpRouting: { portable: 16027, lines: 115, paths: 6 }, maximal: { portable: 16093, lines: 116, paths: 7 },
-			maximalOpen: { portable: 16291, lines: 117, paths: 7 }, maximalLinked: { portable: 16521, lines: 119, paths: 7 },
-			dogfood: { portable: 16709, lines: 141, paths: 7 },
+			trusted: { portable: 14582, lines: 103, paths: 6 },
+			untrusted: { portable: 10227, lines: 60, paths: 5 }, draft: { portable: 14652, lines: 104, paths: 7 },
+			extensions: { portable: 15929, lines: 113, paths: 6 }, allTails: { portable: 15999, lines: 114, paths: 7 },
+			followUp: { portable: 16003, lines: 114, paths: 6 }, routing: { portable: 15982, lines: 114, paths: 6 },
+			draftFollowUp: { portable: 16073, lines: 115, paths: 7 }, draftRouting: { portable: 16048, lines: 115, paths: 7 },
+			followUpRouting: { portable: 16056, lines: 115, paths: 6 }, maximal: { portable: 16122, lines: 116, paths: 7 },
+			maximalOpen: { portable: 16320, lines: 117, paths: 7 }, maximalLinked: { portable: 16550, lines: 119, paths: 7 },
+			dogfood: { portable: 16738, lines: 141, paths: 7 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1510,11 +1510,11 @@ try {
 		checkAll("doctrine-budget-boundaries", "whole-doctrine equality, first-over-limit rejection, maximum composition, and valid-router doctrine growth remain discriminatory", [
 			["whole-doctrine padding stays inside the supported label cap", labelAt >= 1 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 16399 && portable(featureOffTight) === 16473 && portable(routingWithoutDrafts) === 16382 && portable(routingWithFollowUp) === 16456 && portable(routing) === 16448 && portable(deferred) === 16522 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 16428 && portable(featureOffTight) === 16502 && portable(routingWithoutDrafts) === 16411 && portable(routingWithFollowUp) === 16485 && portable(routing) === 16477 && portable(deferred) === 16551 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 117 && featureOffTight.split("\n").length === 118 && routingWithoutDrafts.split("\n").length === 117 && routingWithFollowUp.split("\n").length === 118 && routing.split("\n").length === 118 && deferred.split("\n").length === 119, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 16522 && deferred.split("\n").length === 119 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 16551 && deferred.split("\n").length === 119 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
 			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 35468 && over.split("\n").length === 208 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 35497 && over.split("\n").length === 208 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1588,7 +1588,7 @@ try {
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
 		const fullPromptAllowance = 2392;
-		const routingGrowth = [6567, 0, 0, 6720, 2094];
+		const routingGrowth = [6596, 0, 0, 6749, 2123];
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance, routingDelta = 0) => {
 			after = fullPrompt ? after.replace(paths.FAILED_IMPLEMENTATION_DOC, "failed-implementation.md")
 				: after.replace(/\n\d+\. (?:Choose a category for each action|Logical model work is blocked:)[^\n]*(?:\n {3}[^\n]*)*/, "");
@@ -1636,7 +1636,7 @@ try {
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
 		const fixedCurrent = await doctrine(EMPTY_EXT, () => newRuntimes[4], true, { workerAskIntervalMinutes: 1440 });
 		const fixedAfter = fixedCurrent.replace("   | critical |", "   | critical |" + excess(fixedBefore, fixedCurrent, routingGrowth[4]));
-		requireOriginal(fixedCurrent.split(prefix).join("").length === 9928, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
+		requireOriginal(fixedCurrent.split(prefix).join("").length === 9957, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
 			const current = await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 }, { paused });

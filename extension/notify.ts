@@ -1,3 +1,8 @@
+export function stripInvisibleFormatting(value: string): string {
+	// Replace unpaired surrogates first so deletion cannot join them into a code point.
+	return value.replace(/\p{Cs}/gu, " ").replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "");
+}
+
 /**
  * Shared notify-string sanitizer (CQ20).
  *
