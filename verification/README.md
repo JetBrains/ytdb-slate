@@ -1960,17 +1960,18 @@ The first layer reads the shape of `package.json`:
 - the absence of an install-time lifecycle script.
 
 The second layer reads the real file list from `npm pack --dry-run`. It permits
-a small set of file kinds and rejects junk and secret shapes. It requires every
-doctrine doc that the extension references and exactly one default model list.
-It checks that the dry run leaves no tarball.
+a small set of file kinds and rejects junk and secret shapes. It requires
+`CHANGELOG.md` and exactly one `extension/default-model-list.json` by name. It
+also requires every doctrine document whose path the driver derives from
+extension code. It checks that the dry run leaves no tarball.
 
-The second layer adds real value to the first. npm expands a whitelisted
-directory **recursively**, and a `files` whitelist makes `.npmignore` and
-`.gitignore` inert. A stray file under `extension/` or `docs/` therefore ships
-behind a manifest that passes every assertion in the first layer. The pack runs
-with **`--ignore-scripts`**, because `npm pack` otherwise runs `prepack` and
-`prepare`, and an install-time script is one of the faults that these guards
-catch.
+npm expands a directory in `files` **recursively**, so a stray file under
+`extension/` or `docs/` can ship with a manifest that passes every check in the
+first layer. A root `.npmignore` or `.gitignore` rule does not exclude files
+included by `files`. A rule in either ignore file inside a listed directory
+can remove a required file. The pack runs with **`--ignore-scripts`**, because
+`npm pack` otherwise runs `prepack` and `prepare`, and an install-time script
+is one of the faults that these guards catch.
 
 The harness is cheap and valid for one reason: it drives nothing. Every manifest
 assertion is a pure function of the parsed manifest, and every pack assertion is

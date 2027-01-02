@@ -9,13 +9,15 @@
 //      pi-package keyword that lists the package in the pi.dev gallery, every
 //      pi-bundled SDK package pinned to "*" in peerDependencies and absent from
 //      dependencies, and no install-time lifecycle scripts.
-//   2. REAL PACK OUTPUT — `npm pack --dry-run --json` run in the repo, because
-//      the manifest field alone can never be enough: npm expands a whitelisted
-//      directory RECURSIVELY and makes .npmignore/.gitignore inert, so a stray
-//      file under extension/ ships invisibly. Asserted: every shipped path is
-//      an allowed kind, none matches a junk/secret pattern, and every doctrine
-//      doc the extension references at package-resolved runtime paths (DERIVED
-//      from the extension sources, never hardcoded) is actually shipped.
+//   2. REAL PACK OUTPUT — The guards read the file list from `npm pack --dry-run --json`.
+//      npm expands a directory in `files` recursively. A stray file can ship
+//      with a correct manifest. A root .npmignore or .gitignore rule does not
+//      exclude files included by `files`. A rule in either ignore file inside
+//      a listed directory can remove a required file. The guards require
+//      CHANGELOG.md and exactly one extension/default-model-list.json by name.
+//      They also require the doctrine documents whose paths they derive from
+//      extension code. They reject paths that match junk or secret patterns
+//      or do not belong to an allowed file kind.
 //
 // Needs NO pi and NO network — a first for this repo's check scripts: unlike
 // run-ladder.sh and run-resolver-checks.sh it loads no extension module, starts

@@ -166,8 +166,19 @@ The category column uses the default minimums.
 | fable-5-2 | high | 58 | 9.96 | demanding |
 | astra-6.2 | high | 64 | 4.34 | critical |
 
+The ratings are Slate estimates based on evidence from January 2027.
+Slate combines the results from Ramp SWE-Bench into one set.
+Slate calculates each estimate, even when it uses only one set of benchmark results.
+Slate does not copy those estimates from a source table.
+
 Slate uses [LiveBench](https://livebench.ai/) scores under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
-DeepSWE v1.1 by DataCurve informs the Slate estimates for `gemini-3.8-flash` and `gpt-6-astra`.
+Slate normalizes the scores to put them on a common scale.
+Slate combines the normalized scores with the other evidence.
+Slate also uses results from CursorBench and Terminal-Bench.
+Slate uses comparisons of thinking levels that OpenAI and Anthropic published.
+Costs include the Google charge announced for January 12, 2027.
+
+DeepSWE v1.1 by DataCurve and other evidence inform the Slate estimates for `gemini-3.8-flash` and `gpt-6-astra`.
 
 The default pool has seven models in this order: `luna-6`, `sol-6.2`, `astra-6.3`, `opus-5-6`, `sonnet-5-6`, `gemini-4-neon` and `gemini-helium`.
 The two Gemini models use the Google provider.
