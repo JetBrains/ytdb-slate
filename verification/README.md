@@ -1239,27 +1239,27 @@ exact current production renders are:
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| trusted shipped-default doctrine | 5 | 7830 | 82 |
-| untrusted doctrine | 4 | 2707 | 33 |
-| draft pull requests, shipped policy | 6 | 7900 | 83 |
-| capped workers, shipped policy | 5 | 9177 | 92 |
-| draft plus capped workers | 6 | 9247 | 93 |
-| deferred issues plus capped workers | 5 | 9251 | 93 |
-| routing recommendations plus capped workers | 5 | 9230 | 93 |
-| draft plus deferred issues and capped workers | 6 | 9321 | 94 |
-| draft plus routing recommendations and capped workers | 6 | 9296 | 94 |
-| deferred issues plus routing recommendations and capped workers | 5 | 9304 | 94 |
-| canonical maximal baseline with all workflow options | 6 | 9370 | 95 |
-| maximal baseline with an open change | 6 | 9568 | 96 |
-| maximal baseline with source and legacy root log | 6 | 9798 | 98 |
-| dogfood config, extension roster, issue rule and project review | 6 | 9986 | 120 |
-| shipped policy plus draft, source and legacy log | 6 | 9676 | 96 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 9750 | 97 |
-| same policy plus routing recommendations, source and legacy log | 5 | 9659 | 96 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 9733 | 97 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 9725 | 97 |
-| same boundary composition plus deferred issues | 6 | 9799 | 98 |
-| valid shipped policy plus 94 capped tools, source and legacy log | 6 | 28745 | 187 |
+| trusted shipped-default doctrine | 6 | 14532 | 103 |
+| untrusted doctrine | 5 | 10177 | 60 |
+| draft pull requests, shipped policy | 7 | 14602 | 104 |
+| capped workers, shipped policy | 6 | 15879 | 113 |
+| draft plus capped workers | 7 | 15949 | 114 |
+| deferred issues plus capped workers | 6 | 15953 | 114 |
+| routing recommendations plus capped workers | 6 | 15932 | 114 |
+| draft plus deferred issues and capped workers | 7 | 16023 | 115 |
+| draft plus routing recommendations and capped workers | 7 | 15998 | 115 |
+| deferred issues plus routing recommendations and capped workers | 6 | 16006 | 115 |
+| canonical maximal baseline with all workflow options | 7 | 16072 | 116 |
+| maximal baseline with an open change | 7 | 16270 | 117 |
+| maximal baseline with source and legacy root log | 7 | 16500 | 119 |
+| dogfood config, extension roster, issue rule and project review | 7 | 16688 | 141 |
+| shipped policy plus draft, source and legacy log | 7 | 16378 | 117 |
+| same policy plus draft and deferred issues, source and legacy log | 7 | 16452 | 118 |
+| same policy plus routing recommendations, source and legacy log | 6 | 16361 | 117 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 6 | 16435 | 118 |
+| same policy plus draft and routing recommendations, source and legacy log | 7 | 16427 | 118 |
+| same boundary composition plus deferred issues | 7 | 16501 | 119 |
+| valid shipped policy plus 94 capped tools, source and legacy log | 7 | 35447 | 208 |
 
 Complete worker writing guidance measures 1640 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 3583 bytes.
@@ -1273,17 +1273,17 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 3,174-byte project read.
+The charter body is a separate 3,343-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 9,370-character baseline uses all three workflow options and the capped worker roster. With an open change, a direct source folder, and a legacy root log, it measures 9,798 characters. Its required five-percent value is 10,288. The 28,624 whole-doctrine ceiling keeps that reserve. The exact fixtures cover all eight workflow-option combinations.
+The canonical 16,072-character baseline uses all three workflow options and the capped worker roster. With an open change, a direct source folder, and a legacy root log, it measures 16,500 characters. Its required five-percent value is 17,325. The 28,624 whole-doctrine ceiling keeps that reserve. The exact fixtures cover all eight workflow-option combinations.
 
 The cause-neutral paused addendum measures 485 portable characters and 13 lines.
 A context-budget pause names its purpose and measures 496 characters and 12 lines.
 
-Six boundary compositions use the shipped policy, the current change, direct source, and legacy root log. The largest composition measures 9,799 characters. The equality fixture uses 93 capped worker tools and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
+Six boundary compositions use the shipped policy, the current change, direct source, and legacy root log. The largest composition measures 16,501 characters. The equality fixture uses 61 capped worker tools, one tool with a shorter description, and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
 
-The over-cap control adds 94 capped worker tools to the valid shipped policy. With an open change, source, and legacy log, it measures 28,745 characters. The whole-doctrine ceiling rejects that fixture.
+The over-cap control adds 94 capped worker tools to the valid shipped policy. With an open change, source, and legacy log, it measures 35,447 characters. The whole-doctrine ceiling rejects that fixture.
 
 Exact literals are maintenance tripwires. A changed fixture requires a fresh production render.
 Update matching copies in `docs/context-budget.md` (including the phase-row table),
@@ -1294,9 +1294,9 @@ Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
 
 The historical comparison matches model names and permitted provider routes.
-The full doctrine allows up to 2,389 extra portable characters.
-The reduced doctrine allows no growth.
-One control rejects a category rule that makes the prompt exceed its growth limit.
+The full comparison adds only the measured routing growth and three characters for the category pointer to its 2,389-character allowance.
+The reduced comparison permits no growth outside the routing rule.
+Separate tests verify the routing limits at equality and first excess.
 A separate control rejects excess growth that appears only in the paused prompt.
 
 ## Workflow rule reader
@@ -1519,7 +1519,7 @@ Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 94,390 bytes in phase 1, 130,499 in phases 2–4 and 154,663 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 229,235 bytes in phases 2–4 and 281,282 in phases 5–6.
-Publishing-off ordinary research measures 87,678 required and 174,657 maximum bytes.
+Publishing-off ordinary research measures 94,333 required and 181,414 maximum bytes.
 The separate child research reservation limits are 94,390 required and 181,614 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.

@@ -958,13 +958,13 @@ Do not report unavailable checks as successful delivery.
 
 ## Default routing and compression
 
-The default ordinary pool is `luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
-The [shipped definitions](model-routing.md#shipped-definitions) list routes and models outside the pool.
-The routing guide shows how to enable Fable 5.2.
-The guide also explains what happens when a route is missing or matches more than one logical model.
+The default pool enables seven models. A pool is the list of models available for worker actions.
+See [shipped definitions](model-routing.md#shipped-definitions) for the list and its rated thinking levels.
+See [pool membership](model-routing.md#pool-membership) for the four-model compatibility rule.
+Set `router.minimumRatings` to change category minimums and `router.priceRange` to change the price range in US dollars.
+[Routing configuration](model-routing.md#configuration) defines both settings and gives an example.
 
 The default compressor is `sol-6.2` at `low`.
-Ordinary Sol 6.2 keeps effort `high`.
 The configured compressor provider receives worker messages, tool input and tool results.
 Each script record holds the arguments that the script tool received, including the script text.
 The reply that says the script is still running adds no record.
@@ -976,7 +976,7 @@ An episode can contain these arguments, including secrets, after successful or f
 With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
 Compression requests on OpenAI GPT-6-or-later routes use a context window of at least 1,050,000 tokens.
 A larger registered window is kept. Only the compression request model changes.
-Worker sessions, the main session, registry entries, prices, cost tiers and route identity stay unchanged.
+Worker sessions, the main session, registry entries, prices and route identity stay unchanged.
 
 Above 272,000 input tokens, the provider bills long-context rates for the full request.
 The provider accepts at most 922,000 input tokens.

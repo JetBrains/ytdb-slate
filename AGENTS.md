@@ -449,9 +449,9 @@ doctrine source, workflow contract, import edge, or published budget figure.
 `verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
-`docs/` directory prefix and keeps each filename. Canonical measured baselines must retain five-percent reserve. The category rule uses fixed text. A valid policy with an enlarged worker-tool roster exercises the separate 28,624 whole-doctrine ceiling.
+`docs/` directory prefix and keeps each filename. Canonical measured baselines must retain five-percent reserve. The routing rule renders in every orchestrator prompt. It includes filtered cautions from the permitted active pool. Its separate runtime limits are 19,400 portable characters and 105 lines. A valid policy with an enlarged worker-tool roster exercises the separate 28,624 whole-doctrine ceiling.
 
-The suite loads the six `logical-model-*` modules, `mode.ts`, `paths.ts`,
+The suite loads the six `logical-model-*` modules, `routing-rule.ts` through the runtime, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and
 reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder after changes to the shared switch wrapper in `extension/base-model.ts`, failover or private project model application, worker session opening or switching, or saved-default protection.
 

@@ -2,6 +2,7 @@
  * Slate tools for dispatch and thread lookup.
  */
 
+import { WORKER_CHOICE_GUIDANCE } from "./routing-rule.ts";
 import { actionLimitLabel, actionTimeText, requireActionTimeLimit, validActionTimeLimit } from "./state.ts";
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -429,8 +430,6 @@ function requireThreadDescription(field: "description" | "longDescription", valu
 	if (description === undefined) throw new Error(`${field} must be visible text of at most ${limit} characters.`);
 	return description;
 }
-
-const WORKER_CHOICE_GUIDANCE = "Every `thread` call supplies either `category`, or one concrete `model` with its `effort` and an optional `provider`, and a short `reason`. Slate selects the model of a category. auxiliary: no judgment is needed. routine: judgment is needed and no signal applies. demanding: one signal applies. critical: at least two signals apply, or the harm cannot be undone. Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in `reason`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant.";
 
 export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager,
 	transcript?: TranscriptRowInput): void {

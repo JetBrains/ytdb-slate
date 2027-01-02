@@ -239,12 +239,13 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "ws-review-reporting", "ws-review-criteria",
     ]],
     ["docs/diagram-rules.md", ["diagram-title", "diagram-arrows", "diagram-types", "diagram-size", "diagram-style"]],
+    ["docs/failed-implementation.md", ["fi-failure-count", "fi-investigation", "fi-sequence", "fi-limits", "fi-later"]],
     ["docs/maps.md", ["map-diagram-placement", "map-diagram-rules", "map-reader"]],
     ["docs/design-format.md", [
       "design-diagram-rules", "design-alternatives", "design-goal-boundary", "design-reader", "design-report-changes",
     ]],
     ["docs/track-workflow.md", [
-      "tw-worker-read", "tw-forms", "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
+      "tw-no-area-category", "tw-routing-advice-order", "tw-worker-read", "tw-forms", "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
       "tw-explanation-rule", "tw-candidate-replacement", "tw-user-request", "tw-record-disclosure", "tw-record-request", "tw-change-close", "tw-archive-offer", "tw-current-duties", "tw-current-writer-rules", "tw-boundary-route", "tw-boundary-gate", "tw-boundary-record", "tw-boundary-proof",
     ]],
     ["docs/change-records.md", ["records-lasting-write", "records-lasting-write-task", "records-finish", "records-lasting-write-privacy"]],
@@ -255,7 +256,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 71);
+  assert.equal(owners.length, 78);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
@@ -268,15 +269,22 @@ test("the checkout has the expected compact rules and no paired candidates", () 
   assert.deepEqual([...rules].map(([id, { path }]) => `${path}::${id}`).sort(), owners);
 });
 
-test("the separation principle and changed review rules match their exact text", () => {
+test("the separation, routing, and changed review rules match their exact text", () => {
   const { rules } = readWorkflowRules(process.cwd());
   const expected = {
-    "dp-separation-scope": "9741c8807a3765856d48e3a83bc2a32ab6c15a6b055366d65f530d0dedca5f5f",
+    "dp-separation-scope": "81ccf651db700f1ee591e4bf422f12354841496136d3b989f6a0e13526230442",
+    "fi-failure-count": "f0c8361e1e9a38b203ee8c69a307e6fbc6c82eb0033dd4946e04b9ab33abd241",
+    "fi-investigation": "ba2354a1363ad116a68a3a4adb9430d856c50843bde0f085e1342a4ae79ffaea",
+    "fi-sequence": "b9c1d404403a25e981d9f540abeeedc9512ec260e38f4df880945531d5cb316f",
+    "fi-limits": "3d38bb5c3ee3e965ef24865fdf060dfced8a01e4be20f0d0cbb6f04ca89f29aa",
+    "fi-later": "00927fb9e9dc26df1ecfe9a5cd976e37a2cbcbe96b81e7793c86e0de4978a760",
+    "tw-no-area-category": "ee9a0e16d86e927a27a0923016027ddb383c29cca493a546c7cbcbfd133c5e24",
+    "tw-routing-advice-order": "5fbcbf04d24327dcf4285d7ea6c11a04babfb8705854c66677d06b362d3ccd58",
     "dp-worker-instructions": "565ba98d615e12e8039adc763cb50a413dc6cc2e02b5dc3ad1446f161795c370",
     "dp-rare-procedures": "17bd7ec80ffc97d3e9a853b153d732795a5dd9d8507d6880e3c2b31ddc42f4c5",
     "dp-separation-safeguards": "a506039f16f3a5dcbb949305b48ee0b9acadfc03a5855e99a4e8af96552f4d8f",
     "tw-worker-read": "13b54331aa540e444f080a8244ea1f8cdd1cb6d1cf510c8f9efe0c8f196fdf3e",
-    "ws-review-trigger": "154a7824a8d13868893d90a6bc6f077d5a99af6dacd18db65d72e84fadc4fe35",
+    "ws-review-trigger": "af22fa7a2f7d760041285df703fef06e8339825b67784f9080eb08cf4e1681d7",
     "ws-review-scope": "b1760d85d80bbd4c67360244c179f59fc3e0fe263ea9ba347e0b2eb98a6e3ee4",
     "ws-review-criteria": "cd52846627be6587c96f3ee43d471aa9e2d4a5dba1fabd1e6fac7c4f22660a9c",
   };

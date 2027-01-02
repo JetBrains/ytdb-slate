@@ -204,6 +204,15 @@ A worker extension can register the same provider id during construction. Its re
 
 ## Project trust boundary
 
+The orchestrator receives the routing rule in every project. Untrusted project settings contribute no model names or cautions.
+Slate includes permitted cautions only after it filters characters that could change the rule structure.
+The filter does not verify the meaning of the text.
+
+A category groups models and thinking levels by capability.
+When Slate assigns a worker action or recovers the main session, a usable provider in its category can receive the request content.
+With a Gemini credential in Pi, this can include Google under the default pool.
+See [model routing](model-routing.md#shipped-definitions) for the default pool and how to limit it.
+
 Slate excludes untrusted project Slate configuration and content selected through that configuration. Home preferences remain active, including documents and host extensions selected by those preferences. A home document path can point into a working tree, so select those paths carefully.
 
 Home preferences do not change Pi's project-trust decision. Slate does not change how Pi loads instructions. For example, Slate does not filter the `AGENTS.md` context files that Pi loads. Worker Pi settings do not persist.

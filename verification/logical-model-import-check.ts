@@ -41,6 +41,7 @@ export const REVIEWED_LOGICAL_MODEL_EDGES = Object.freeze([
 	"extension/logical-model-runtime.ts|import|extension/logical-model-recovery",
 	"extension/logical-model-runtime.ts|import|extension/logical-model-adapters",
 	"extension/mode.ts|import|extension/logical-model-runtime",
+	"extension/routing-rule.ts|import|extension/logical-model-categories",
 	"extension/state.ts|import|extension/logical-model-categories",
 	"extension/state.ts|import|extension/logical-model-definitions",
 	"extension/threads.ts|import|extension/logical-model-adapters",

@@ -1,4 +1,5 @@
 import { MODEL_CATEGORIES, categoryForCapability, selectCategoryVariant, type ModelCategory, type ModelVariant } from "./logical-model-categories.ts";
+import { buildRoutingRule } from "./routing-rule.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -82,6 +83,7 @@ export function describeRoute(route: RecoveryCandidate): string {
 
 export interface LogicalRuntime {
 	readonly policy?: NonNullable<CategoryPolicyResolution["policy"]>;
+	readonly routingRule?: string;
 	readonly criticalErrors: readonly string[];
 	readonly warnings: readonly string[];
 	readonly ownership: RecoveryOwnership;
@@ -114,9 +116,11 @@ function routeMatches(definition: Readonly<RatedModel>, route: PhysicalRoute): b
 
 export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly<LogicalRuntime> {
 	const resolution = resolveCategoryModelPolicy({ trusted: input.trusted, projectConfig: input.projectConfig });
-	const { errors: criticalErrors, warnings } = resolution;
+	const { warnings } = resolution;
 	for (const warning of warnings) input.warn?.(warning);
-	const policy = resolution.policy;
+	const rule = resolution.policy && buildRoutingRule(resolution.policy);
+	const criticalErrors = rule && "error" in rule ? Object.freeze([rule.error]) : resolution.errors;
+	const policy = rule && "text" in rule ? resolution.policy : undefined;
 	const preferences = policy ? new RecoveryPreferences(policy) : undefined;
 	const ownership = input.ownership ?? new RecoveryOwnership();
 	const pool = new Map(policy?.ordinary.map((definition) => [definition.model, definition]));
@@ -149,7 +153,7 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 	};
 
 	const runtime: LogicalRuntime = {
-		...(policy ? { policy } : {}),
+		...(rule && "text" in rule ? { policy, routingRule: rule.text } : {}),
 		criticalErrors,
 		warnings,
 		ownership,

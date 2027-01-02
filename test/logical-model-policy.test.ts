@@ -331,7 +331,7 @@ test("every shipped model has the exact approved cautions", () => {
   assert.deepEqual(Object.fromEntries(Object.entries(definitions).map(([model, definition]) => [model, definition.cautions])), {
     "luna-6": [
       "May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.",
-      "Do not use Luna to handle complex texts.",
+      "May handle complex texts poorly. Compare its result with the source text.",
       "May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.",
       "May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.",
       "May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.",
@@ -349,7 +349,7 @@ test("every shipped model has the exact approved cautions", () => {
       "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit."
     ],
     "gemini-3.8-flash": [
-      "Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior."
+      "Relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior."
     ],
     "claude-opus-5.5": [
       "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
@@ -366,19 +366,19 @@ test("every shipped model has the exact approved cautions", () => {
       "As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.",
       "Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.",
       "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
-      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task."
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form."
     ],
     "astra-6.2": [
       "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
       "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
-      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.",
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.",
       "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
     ],
     "astra-6.3": [
       "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
       "May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.",
       "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
-      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.",
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.",
       "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
     ],
     "opus-5-6": [

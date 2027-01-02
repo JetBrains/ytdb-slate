@@ -230,16 +230,11 @@ function buildWorkerExtensionsRule(extensions: WorkerExtensionSet, n: number): s
 // ----------------------------------------------- the logical-model rule --
 
 function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n: number): string {
-	if (!runtime?.policy || runtime.criticalErrors.length > 0) {
+	if (!runtime?.routingRule || runtime.criticalErrors.length > 0) {
 		const reason = runtime?.criticalErrors.join(" ") || "The logical model policy is unavailable.";
 		return `\n${n}. Logical model work is blocked: ${sanitizeForNotify(sanitizeForDoctrine(reason, 600), 600)}`;
 	}
-	return `\n${n}. Every \`thread\` call supplies either \`category\`, or one concrete \`model\` with its \`effort\` and an optional \`provider\`, and a short \`reason\`. Slate selects the model of a category.
-   auxiliary: no judgment is needed.
-   routine: judgment is needed and no signal applies.
-   demanding: one signal applies.
-   critical: at least two signals apply, or the harm cannot be undone.
-   Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in \`reason\`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant.`;
+	return `\n${n}. ${runtime.routingRule}`;
 }
 
 /**
@@ -354,10 +349,10 @@ Plan. Workers execute.
    ${rule8Tail}${routingRecommendationTail}
 9. Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.
    Implementation review: pass built-in perspectives and data.
-   No-area model choice follows Lifecycle.${rule9Tail}${followUpTail}
+   No-area category choice follows Lifecycle.${rule9Tail}${followUpTail}
 10. Design rationale: ${DESIGN_PRINCIPLES_DOC}. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.${changePaths}${earlierLogs}${legacyPath}${numberedTail([
 		(n) => buildWorkerExtensionsRule(extensions, n),
-		(n) => (trusted ? buildLogicalModelRule(runtime, n) : ""),
+		(n) => buildLogicalModelRule(runtime, n),
 		// Append-only conditional tail. Writing guidance is active for every trusted
 		// project in orchestrator mode, independent of the ignored writing keys.
 		(n) => (trusted ? buildWritingRule(n) : ""),

@@ -17,6 +17,7 @@ export const reads = [
   ["BLAST_RADIUS_DOC", 2, "always", "orchestrator", []],
   ["REVIEW_RULES_DOC", 5, "always", "orchestrator", []],
   ["DELIVERY_PACKAGES_DOC", 7, "always", "orchestrator", []],
+  ["FAILED_IMPLEMENTATION_DOC", 7, "repeated implementation failure", "orchestrator", []],
   ["USER_NOTES_DOC", 7, "always", "orchestrator", []],
   ["DESIGN_PRINCIPLES_DOC", 1, "rationale", "orchestrator", []],
   ["WRITING_GUIDANCE_DOC", 1, "unusual prose", "orchestrator", []],
@@ -86,6 +87,7 @@ export const conditionalSets = [
   ["Early notes", ["USER_NOTES_DOC"]], ["Ordinary split", ["RECURSIVE_WORKFLOW_DOC"]],
   ["Manual review", ["REVIEW_COMMON_POLICY_DOC", "WRITING_GUIDANCE_DOC", ...["RI", "CN", "DU", "SE", "PF", "TQ", "PL", "LX", "NL", "CB", "GR", "UF"].map((id) => `REVIEW_${id}_DOC`)]],
   ["Record exception", ["RECORD_WRITE_RECOVERY_DOC"]],
+  ["Repeated implementation failure", ["FAILED_IMPLEMENTATION_DOC"]],
 ];
 export const limits = {
   "1 off ordinary": [94390, 181614],
@@ -127,6 +129,11 @@ export const limits = {
 };
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
+  {"source":"doctrine-0","target":"failed-implementation.md","context":"2191798f863fbab4abe10b47aa72e8eff13f5ed66085da9036d20169bdcc7353","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
+  {"source":"doctrine-1","target":"failed-implementation.md","context":"2191798f863fbab4abe10b47aa72e8eff13f5ed66085da9036d20169bdcc7353","count":1,"recipient":"orchestrator","phase":7,"condition":"repeated implementation failure"},
+  {"source":"failed-implementation.md","target":"track-workflow.md","context":"9206509fbd8e2749dfc1449ff5ed2f3d509222804b9ff007ffe904130d327df0","count":1,"reason":"This workflow is already required in phase 1."},
+  {"source":"failed-implementation.md","target":"failed-implementation.md","context":"8d75555a353c3ee39fb2547c37151f96cd9e02169598a9979095b6e4cf4e84a4","count":1,"reason":"This rule reference points to the same procedure."},
+  {"source":"failed-implementation.md","target":"review-rules.md","context":"ba9c41b1cec3c2eaec1b97a1e3b0c3598deefa2edd157af892d2478841647fdc","count":1,"reason":"The review rules are already required in phase 5."},
   {"source":"design-principles.md","target":"design-principles.md","context":"620408b5186c5874573b01b92f70c4805b8f69959f46c5773c0b7dcdc9666236","count":1,"reason":"Same-document scope definition, no additional orchestrator read duty."},
   {"source":"design-principles.md","target":"track-workflow.md","context":"8b73812f012a24c357676e29a5c068bc8aa483222e2c3b1bbe91b6d69bbdf62c","count":1,"reason":"Rule reference to the workflow already required in phase 1."},
   {"source":"design-principles.md","target":"track-workflow.md","context":"7c3c361df704ef12bcf33ff424835f2f44f7b4521e0e3b4746af202a9beff9c5","count":1,"reason":"Rule reference to the workflow already required in phase 1."},

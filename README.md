@@ -110,7 +110,6 @@ Slate independently implements the thread-weaving architecture from the Random L
 | `/slate model` | Show the stored model, thinking level and [project key](docs/configuration.md#private-project-model). |
 | `/slate model save` | Save the current main-session model and thinking level for this project. |
 | `/slate model clear` | Remove the stored choice for this project. |
-| `/slate effective` | Show the effective logical-model policy and remembered route selections. |
 | `/slate handoff [focus]` | Ask the orchestrator to [reset the conversation](docs/safety-and-trust.md#handoff) in the same session. |
 | `/slate handoff --hard [focus]` | [Reset the conversation](docs/safety-and-trust.md#handoff) without a new model reply. |
 | `/slate resume` | Clear a context-budget pause and accept user prompts again. |
@@ -127,7 +126,9 @@ Press `t` to show or hide thinking text. Press `o` to switch between short and f
 
 ## Configuration
 
-Slate reads optional home configuration and trusted project configuration. The [configuration reference](docs/configuration.md) lists merge rules, options, examples, and document path warnings.
+Slate reads optional home configuration and trusted project configuration.
+The orchestrator chooses a category for each worker action. A category groups models and thinking levels by the capability the action needs.
+[Model routing](docs/model-routing.md) explains how Slate selects a model and when it asks you before trying another. The [configuration reference](docs/configuration.md) lists merge rules, options, examples, and document path warnings.
 
 Slate attempts notifications after a main-session run settles or an extension dialog stays open for input. Terminal, desktop and bell delivery default to on. Phone push through ntfy, a notification server, needs home setup. Text defaults to the event type. See [notification setup](docs/configuration.md#notifications) for timing and limits.
 
@@ -156,6 +157,7 @@ These documents define workflow and reference behavior. Slate uses installed pat
 - [`docs/maps.md`](docs/maps.md) defines baseline and implementation maps for workers who write, compose or check them.
 - [`docs/delivery-packages.md`](docs/delivery-packages.md) — the compact track and change package format, read only before package preparation
 - [`docs/design-principles.md`](docs/design-principles.md) explains the architecture and its trade-offs.
+- [`docs/failed-implementation.md`](docs/failed-implementation.md) defines what the orchestrator does after two failed attempts at the same implementation task.
 - [`docs/model-routing.md`](docs/model-routing.md) defines logical-model routing, recovery, and accepted limits.
 - [`docs/pr-publishing.md`](docs/pr-publishing.md) defines optional draft pull request publishing.
 - [`docs/recursive-workflow.md`](docs/recursive-workflow.md) defines nested planning, repair children, and whole-subtree acceptance.

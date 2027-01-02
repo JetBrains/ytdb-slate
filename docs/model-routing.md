@@ -1,17 +1,25 @@
-# Logical-model routing and recovery
+# Model routing and recovery
 
-This document defines Slate's provider-free action policy and common recovery
-rules. It is reference documentation, not workflow doctrine.
+Slate uses a category to select a model for a worker action.
+A category groups variants by the capability an action needs.
+A variant is one model from one provider at one thinking level.
+A provider is the service that Pi calls to run a model.
+A logical name is the Slate name for a model, independent of the provider.
+The active pool is the ordered list of logical models enabled for worker actions.
 
 ## Action contract
 
 Every action requires a [time limit](configuration.md#action-time-limit). The same clock applies across all routes.
 
-Every `thread` call names one logical `model` and one non-empty `reason` of at
-most 200 characters. The caller does not choose effort. Each logical definition
-owns one fixed ordinary effort. A definition also owns capability and cost
-ratings, a preferred provider, exact provider-to-model permissions, guidance,
-and cautions.
+A `thread` call requires a non-empty `reason` of at most 200 characters and one of these forms:
+
+- Supply `category` alone for routing. State the evidence for the category in `reason`.
+- Supply a concrete `model` and its rated thinking level as `effort`. You can also name one permitted `provider`.
+
+Use the concrete form when the user names a model or a report starting with `Variant refused:` directs the next call.
+The model must be in the active pool.
+When no provider is named, Slate checks the preferred provider first and then the other providers in settings order.
+Slate does not switch a concrete call after a failure.
 
 A physical route is one exact provider and Pi model identifier. Slate never
 infers provider equivalence from aliases, names, registry entries, or benchmark
@@ -46,79 +54,115 @@ failover. Final `model` and `effort` identify only the latest accepted local
 handoff. A blocked request cannot replace them. An action with no accepted
 request has no final pair.
 
-The orchestrator selects a logical model from action fit, relevant area guidance,
-behavioral cautions, capability evidence, and a lower supported cost rating. A
-higher capability or cost rating is not enough by itself. Guidance and cautions
-direct selection, but Slate does not enforce them at runtime. Shipped preferences
-are not rigid rankings and do not guarantee quality. Apply a more specific active
-guideline when it states an exception to a general preference. A reference to
-another model describes a conditional preference and does not require selecting
-an excluded model. Trusted project definitions can replace shipped guidance, and
-custom model definitions remain supported. Guidance and cautions create no
-runtime eligibility or rejection rules. A track with no proved focus area uses
-this same ordinary rule. It has no sourced-tier threshold,
-highest-tier fallback, or mandatory user-choice gate.
+## Categories and selection
+
+| category | when to choose it | default minimum capability rating |
+| --- | --- | ---: |
+| auxiliary | No judgment is needed. | 1 |
+| routine | Judgment is needed and no signal applies. | 52 |
+| demanding | One signal applies. | 58 |
+| critical | At least two signals apply, or the harm cannot be undone. | 64 |
+
+Signals are an unclear task, several interacting constraints, a result that is hard to verify, and possible harm to security, data, production or people outside the project.
+Length, file count, urgency, wording and request type are not signals.
+Choose the higher category when two are plausible.
+No role or focus area sets a category.
+The orchestrator prompt owns the routing rule.
+
+Each variant belongs to the highest category whose minimum its capability rating meets.
+Slate uses the remembered variant first when it remains usable in the category.
+Otherwise Slate starts at the cost of the cheapest usable variant in that category.
+Slate considers other usable variants up to and including that cost plus the configured price range.
+The default range is $0.30 in United States (US) dollars.
+Slate selects the highest capability in that range.
+Ties favor lower cost, then a model's preferred provider, then earlier provider position, then earlier model position in the settings.
+A remembered variant can cost more than the price range permits.
+
+Slate requires the exact provider and Pi model identifier in the registry.
+Pi must support the rated thinking level and have credentials configured for the model.
+Worker actions and main recovery exclude Pi virtual models.
+Slate checks that Pi can resolve credentials before it uses a variant.
+The registry check does not prove that the provider accepts a request.
+
+If no variant is usable before dispatch, Slate names the nearest usable higher category, if one exists.
+The orchestrator can use that category without asking.
+If Slate names only usable lower categories, the orchestrator asks once before using a lower category.
+The answer holds for the session.
+If no category is usable, check the registry, thinking levels and credentials.
 
 ## Shipped definitions
 
-Capability and cost ratings are fixed project judgments from 1 through 100. A
-higher capability rating means stronger expected capability. A higher cost
-rating means greater expected expense. Ratings are not percentages,
-measurements, price ratios, statistical claims, realized costs, or billing
-forecasts. Membership changes do not rescale them.
+Capability is a Slate estimate on a scale from 1 through 100.
+Cost is an estimate in US dollars per finished benchmark task.
+These estimates compare variants. They are not success probabilities, provider rates or quotes for your task.
+The category column uses the default minimums.
 
-| logical model | ordinary effort | capability | cost | preferred provider | exact initial permission | guidance | cautions |
-| --- | --- | ---: | ---: | --- | --- | --- | --- |
-| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
-| `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
-| `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
-| `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
-| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Do not select Astra 6.3 as the default implementer. | Astra 6.3 cautions below |
-| `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol 6.1 cautions below |
-| `gemini-3.8-flash` | `medium` | 43 | 14 | `google-vertex` | `google-vertex/gemini-3.8-flash` | Default thread choice. Generally prefer over Luna when available. A more specific active guideline overrides this general Flash preference. | reviewer and evidence caution below |
-| `claude-opus-5.5` | `high` | 70 | 30 | `anthropic` | `anthropic/claude-opus-5-5` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Opus 5.5 as the default implementer. | scope caution below |
-| `gpt-6-astra` | `medium` | 67 | 28 | `openai` | `openai/gpt-6-astra` | Do not select Astra as the default implementer. Prefer Sol 6.1 over Astra. | none |
-| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. | none |
-| `opus-5-6` | `high` | 84 | 15 | `anthropic` | `anthropic/claude-opus-5-6` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | scope caution below |
+| logical model | thinking level | capability | cost in US dollars | default category |
+| --- | --- | ---: | ---: | --- |
+| luna-6 | off | 10 | 0.10 | auxiliary |
+| luna-6 | low | 14 | 0.02 | auxiliary |
+| luna-6 | medium | 24 | 0.07 | auxiliary |
+| luna-6 | high | 28 | 0.08 | auxiliary |
+| luna-6 | xhigh | 30 | 0.11 | auxiliary |
+| luna-6 | max | 32 | 0.22 | auxiliary |
+| claude-sonnet-5.5 | high | 44 | 0.95 | auxiliary |
+| sol-6.1 | high | 40 | 0.84 | auxiliary |
+| gemini-3.8-flash | medium | 37 | 2.62 | auxiliary |
+| claude-opus-5.5 | high | 56 | 3.02 | routine |
+| gpt-6-astra | medium | 52 | 13.79 | routine |
+| fable-5-2 | high | 58 | 9.96 | demanding |
+| sol-6.2 | low | 40 | 0.36 | auxiliary |
+| sol-6.2 | medium | 52 | 0.76 | routine |
+| sol-6.2 | high | 56 | 1.05 | routine |
+| sol-6.2 | xhigh | 56 | 1.23 | routine |
+| sol-6.2 | max | 58 | 1.69 | demanding |
+| astra-6.2 | high | 64 | 4.34 | critical |
+| astra-6.3 | low | 46 | 0.90 | auxiliary |
+| astra-6.3 | medium | 58 | 2.14 | demanding |
+| astra-6.3 | high | 64 | 4.60 | critical |
+| astra-6.3 | xhigh | 64 | 6.27 | critical |
+| astra-6.3 | max | 66 | 9.89 | critical |
+| opus-5-6 | low | 60 | 2.05 | demanding |
+| opus-5-6 | medium | 60 | 2.26 | demanding |
+| opus-5-6 | high | 64 | 2.93 | critical |
+| opus-5-6 | xhigh | 64 | 4.44 | critical |
+| opus-5-6 | max | 68 | 16.96 | critical |
+| sonnet-5-6 | low | 50 | 0.79 | auxiliary |
+| sonnet-5-6 | medium | 52 | 1.00 | routine |
+| sonnet-5-6 | high | 56 | 1.68 | routine |
+| sonnet-5-6 | xhigh | 58 | 2.77 | demanding |
+| sonnet-5-6 | max | 62 | 7.72 | demanding |
+| gemini-4-neon | low | 46 | 1.39 | auxiliary |
+| gemini-4-neon | medium | 60 | 3.38 | demanding |
+| gemini-4-neon | high | 64 | 7.60 | critical |
+| gemini-4-neon | xhigh | 64 | 10.64 | critical |
+| gemini-helium | minimal | 24 | 0.18 | auxiliary |
+| gemini-helium | low | 28 | 0.23 | auxiliary |
+| gemini-helium | medium | 46 | 0.84 | auxiliary |
+| gemini-helium | high | 56 | 2.19 | routine |
+| gemini-helium | xhigh | 60 | 2.93 | demanding |
 
-Slate ships eleven definitions. The four default models are
-`luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
+Slate uses [LiveBench](https://livebench.ai/) scores under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
+DeepSWE v1.1 by DataCurve informs the Slate estimates for `gemini-3.8-flash` and `gpt-6-astra`.
 
-With `include` omitted, `sol-6.1`, `gpt-6-astra`, `astra-6.2`, `claude-opus-5.5`,
-`gemini-3.8-flash`, `claude-sonnet-5.5`, and `fable-5-2` are outside the pool.
-Slate refuses a dispatch that names one unless `router.models.include` names it.
-Routes outside the default pool include `openai/gpt-6.2-astra` and `anthropic/claude-fable-5-2`.
-A main session on a route outside its pool has no matching logical model.
-Main-session recovery stops and asks for a model choice.
+The default pool has seven models in this order: `luna-6`, `sol-6.2`, `astra-6.3`, `opus-5-6`, `sonnet-5-6`, `gemini-4-neon` and `gemini-helium`.
+The two Gemini models use the Google provider.
+With a Gemini credential in Pi, Slate can send worker content and retained main-session content to Google by default.
 
-To enable a model outside the default pool, set `router.models.include` to a list of every model you want in the pool.
-For example, this configuration selects Sol 6.2 and Fable 5.2:
+The shipped names outside the default pool are `claude-sonnet-5.5`, `sol-6.1`, `gemini-3.8-flash`, `claude-opus-5.5`, `gpt-6-astra`, `fable-5-2` and `astra-6.2`.
+Name a model in `router.models.include` to enable it for worker actions.
 
-```json
-{"router":{"models":{"include":["sol-6.2","fable-5-2"]}}}
-```
+### Cautions
 
-The shipped routes for `sol-6.2` and `astra-6.3` require `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry.
-The shipped route for `astra-6.2` requires `openai/gpt-6.2-astra` in the pi model registry.
-
-With the shipped route, an action that names `opus-5-6` needs the `anthropic/claude-opus-5-6` entry in Pi's model registry and an Anthropic credential.
-If the registry entry is missing, Slate stops the dispatch and reports why.
-If the credential is missing, Pi can reject the prompt after Slate starts the worker.
-Slate then reports a failed action and does not switch to another logical model.
-The orchestrator selects another suitable model.
-
-An `add` entry named `opus-5-6` is a configuration error.
-Use `replace` to change the shipped definition.
-A custom name on the same route gives two matches when both names are in the pool.
-The two matches can stop main-session recovery if the trusted session identity does not name either model.
-Use `exclude` or an `include` list without `opus-5-6` to remove the second match.
-
-Sonnet 5.5, Opus 5.5, and Opus 5.6 use this scope caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
+Cautions describe observed behavior. They do not set eligibility, category or provider permissions.
+The orchestrator uses them to write tasks and check results.
+Sonnet 5.5, Sonnet 5.6, Opus 5.5 and Opus 5.6 use this caution:
+`May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
 
 Luna uses these cautions in order:
 
 1. `May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.`
-2. `Do not use Luna to handle complex texts.`
+2. `May handle complex texts poorly. Compare its result with the source text.`
 3. `May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.`
 4. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
 5. `May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.`
@@ -144,131 +188,81 @@ Sol 6.2 uses these cautions in order:
 7. `As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.`
 8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.`
 9. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
-10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
+10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.`
 
 Astra 6.2 uses these cautions in order:
 
 1. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
 2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
-3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
+3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.`
 4. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
 
 Astra 6.3 uses the same cautions in the same order with one more caution in second place:
 `May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.`
 
-Flash uses this caution: `Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.`
-
-The independent shipped compressor list contains one entry: `sol-6.2` at `low`.
-Ordinary Sol 6.2 keeps effort `high`.
-The configured compressor provider receives worker messages, tool input and tool results.
-Each script record holds the arguments that the script tool received, including the script text.
-The reply that says the script is still running adds no record.
-An accepted cancellation also adds no record of its own.
-For ordinary calls, Slate shows `[input unknown]` when calls overlap and share an identifier.
-The default provider is `openai`.
-Arguments can contain secrets typed into a command. Slate does not redact these arguments.
-An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
-With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
-
-Compression requests on OpenAI GPT-6-or-later routes use a context window
-of at least 1,050,000 tokens. A larger registered window is kept.
-Only the request model changes. Worker sessions, the main session, registry
-entries, route identity, prices and cost tiers stay unchanged.
-
-Above 272,000 input tokens, the provider bills long-context rates for the full request.
-The provider accepts at most 922,000 input tokens.
-It rejects larger input, which produces the existing compression-failure notice.
-
-The transcript limit is 300,000 characters. The output limit is 4,096 tokens.
-The instructions, task, status and failure reason, prior episode identifiers, and stored answer reference add input outside the transcript limit.
-The request labels and final instruction also add input outside that limit.
-
-`claude-sonnet-5.5` is unused by default.
-It can be named in `router.models.include` or `router.compressor.models`.
-
-Sol 6.2 and Astra 6.2 ratings are project judgments dated 2026-11-18.
-They have no benchmark source.
-The project scales Sol 6.2 capability from Sol 6.1.
-It copies Sol 6.2 cost from Sol 6.1.
-
-Astra 6.2 capability is a direct project decision.
-The project scales its cost from `gpt-6-astra`.
-
-Astra 6.3 ratings are project judgments dated 2026-12-18.
-They have no benchmark source.
-The project copies Astra 6.3 capability from Fable 5.2.
-It scales Astra 6.3 cost from Fable 5.2.
-
-Opus 5.6 ratings are project judgments dated 2026-12-22.
-The project copies the Opus 5.6 capability rating from Fable 5.2.
-The project scales the Opus 5.6 cost rating from Fable 5.2.
-The Opus 5.6 ratings and guidance have no benchmark source.
-
-The other shipped ratings use project judgments proportionally scaled on 2026-11-12.
-Fable 5.2 ratings are project judgments with no
-benchmark source. Custom `add` and `replace` ratings are ranked against this
-shipped scale. Earlier Sol 6.1 and Sonnet 5.5 judgments had no new benchmark
-evidence. DeepSWE v1.1 by DataCurve and reviewed supporting evidence informed
-the other earlier judgments. The project retrieved that source on 2026-09-11:
-<https://deepswe.datacurve.ai/artifacts/v1.1/leaderboard-live.json>.
-The live source has no confirmed licence bridge for every newer result. Slate publishes no raw task, trajectory, leaderboard row, copied
-publisher prose, or copied table structure. This attribution is not a new
-licence grant.
+Flash uses this caution: `Relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.`
 
 ## Configuration
 
-Slate reads home preferences from `<getAgentDir()>/slate.json` first.
-This path defaults to `~/.pi/agent/slate.json` and respects `PI_CODING_AGENT_DIR`.
-Trusted project preferences in `.pi/slate.json` override home preferences.
+Slate reads [home and project settings](configuration.md) and resolves one policy for the session.
+Home settings override shipped defaults. Trusted project settings override home settings.
+An untrusted project contributes no settings. Its orchestrator receives the routing rule with the home policy or shipped defaults.
+Restart the session after you edit settings.
+An invalid permitted file or policy blocks model work, even if the other file is valid.
 
-Objects merge recursively. Arrays, scalar values, and explicit `null` replace.
-The merged `router` is then validated as one policy. An invalid permitted file
-blocks routing even when the other file is valid.
-
-An untrusted project receives home preferences over shipped defaults, without
-project router text. When a home configuration file permits a valid policy,
-the session retains recovery preferences for successful provider and compressor
-selections. These preferences belong to the session, not to the project file.
-The resolved parent-session policy is immutable. A configuration edit requires a
-new session.
+Set `router.minimumRatings` to an object with category names as keys and integers from 1 through 100 as values.
+Omitted categories keep their shipped minimums.
+The effective values must rise strictly from auxiliary to critical.
+Set `router.priceRange` to a finite number in US dollars, zero or more.
 
 ```json
 {
   "router": {
-    "models": {
-      "include": ["luna-6", "claude-sonnet-5.5", "gpt-6-astra"],
-      "add": [],
-      "replace": [],
-      "exclude": []
-    },
-    "compressor": {
-      "models": [{ "model": "claude-sonnet-5.5", "effort": "medium" }]
-    }
+    "minimumRatings": { "routine": 54 },
+    "priceRange": 0.50
   }
 }
 ```
 
-Omitted `include` starts with the four default logical models. An explicit
-empty `include` starts with an empty ordinary pool. `exclude` applies last and
-wins.
+### Pool membership
 
-Every `add` entry requires exactly these eight fields:
+`router.models.include` sets the starting pool. An empty array starts with no models.
+`add` enables each added model. `replace` changes a definition, not membership.
+`exclude` removes names last and takes precedence.
+
+Without `include`, a configuration uses the first four default models when both of these conditions apply:
+
+- It has a non-empty `exclude` or `add` list, or a `replace` entry supplies a provider map.
+- It does not reference Sonnet 5.6, Gemini 4 Neon or Gemini Helium in `exclude`, `replace` or the compressor list as a shipped definition.
+
+Slate keeps any explicit additions and warns with the names it omits.
+Set `include` to list the models you want.
+
+### Custom definitions
+
+An `add` entry requires a logical `model` name plus the fields below, except `guidelines`.
+An add entry can use a new name or the shipped name `sonnet-5-6`, `gemini-4-neon` or `gemini-helium`.
+A name starts with a lowercase letter or a digit. Later characters can also be `.`, `_` or `-`.
 
 | field | accepted value |
 | --- | --- |
-| `model` | A new provider-free name. It starts with a lowercase letter or digit. Later characters can also be `.`, `_`, or `-`. |
-| `capabilityRating` | An integer from 1 through 100. |
-| `effort` | One fixed value from `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
-| `costRating` | An integer from 1 through 100. |
-| `preferredProvider` | One provider name that is also a key in `providers`. A provider name starts with a lowercase letter or digit. Later characters can also be `.`, `_`, or `-`. |
-| `providers` | A non-empty object that maps each provider name to one exact Pi model identifier. The provider is the key. The physical model identifier is the value. |
-| `guidelines` | An array of non-empty strings. The array can be empty. |
-| `cautions` | An array of non-empty strings. The array can be empty. |
+| `capabilityRating` and `costRating` | Integers from 1 through 100 on the compatibility scale. |
+| `effort` | One of `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. |
+| `preferredProvider` | A provider name present in `providers`. |
+| `providers` | A non-empty object that maps each permitted provider to one exact Pi model identifier. |
+| `cautions` | An array of nonblank strings. The array can be empty. |
+| `guidelines` | An optional array of nonblank strings. Slate ignores the values and warns if the array has entries. |
 
-A physical model identifier starts with a letter or digit. Later characters can
-also include `.`, `_`, `:`, `/`, or `-`. The provider names `__proto__`,
-`prototype`, and `constructor` are invalid. The provider map grants only the
-exact provider and model pairs that it contains.
+Provider names follow the logical name syntax. The names `__proto__`, `prototype` and `constructor` are not allowed.
+A Pi model identifier starts with a letter or digit. Later characters can also be `.`, `_`, `:`, `/` or `-`.
+
+A `replace` entry names a shipped model with `model` and supplies the fields to change.
+The same name cannot appear in `add` and `replace`.
+A supplied provider map or caution list replaces that field in full.
+Without a rating or effort change, Slate keeps the ratings for all levels.
+With a rating or effort change, Slate keeps only the selected level.
+If the selected level has a shipped rating, that rating supplies any omitted value. Otherwise supply both ratings.
+Supply `effort` explicitly when changing ratings. A replacement without `effort` uses the compatibility default for that name, if one exists.
 
 Complete `add` example:
 
@@ -277,36 +271,19 @@ Complete `add` example:
   "router": {
     "models": {
       "include": [],
-      "add": [
-        {
-          "model": "project-fast",
-          "capabilityRating": 48,
-          "effort": "medium",
-          "costRating": 20,
-          "preferredProvider": "acme",
-          "providers": {
-            "acme": "acme-fast-v2",
-            "acme-backup": "acme/fast-v2"
-          },
-          "guidelines": ["small bounded changes"],
-          "cautions": []
-        }
-      ]
+      "add": [{
+        "model": "project-fast",
+        "capabilityRating": 48,
+        "costRating": 20,
+        "effort": "medium",
+        "preferredProvider": "acme",
+        "providers": { "acme": "acme-fast-v2", "acme-backup": "acme/fast-v2" },
+        "cautions": []
+      }]
     }
   }
 }
 ```
-
-Every `replace` entry requires `model`. That name must identify an existing
-shipped definition. An entry added in the same configuration cannot also appear
-in `replace`. A replacement can supply any subset of the other seven definition
-fields.
-Omitted fields keep their existing values. A replacement that changes `effort`
-must also supply both ratings. Repeating the existing effort does not require
-the ratings. Every supplied field follows the same rules as an `add` field.
-
-A replacement changes only the definition. It does not change pool membership.
-A replaced model outside the default pool stays outside until `include` names it.
 
 Complete `replace` example:
 
@@ -314,120 +291,98 @@ Complete `replace` example:
 {
   "router": {
     "models": {
-      "replace": [
-        {
-          "model": "sol-6.2",
-          "effort": "max",
-          "capabilityRating": 73,
-          "costRating": 9,
-          "preferredProvider": "gateway",
-          "providers": { "gateway": "openai/gpt-6.2-sol" },
-          "guidelines": ["repository-wide implementation"],
-          "cautions": []
-        }
-      ]
+      "replace": [{
+        "model": "sol-6.2",
+        "capabilityRating": 73,
+        "costRating": 9,
+        "effort": "max",
+        "preferredProvider": "gateway",
+        "providers": { "gateway": "openai/gpt-6.2-sol" },
+        "cautions": []
+      }]
     }
   }
 }
 ```
 
-A supplied provider map, guidance list, or caution list replaces the whole field.
-Slate does not merge those values. Replacing an unrelated field preserves source
-attribution for unchanged fields. Compressor membership is independent from
-ordinary membership. Omitting it inherits Sol 6.2 at `low`. An explicit empty
-compressor list is a blocking error. No hidden compressor follows it.
+Slate converts the supplied compatibility ratings and warns with the converted values.
+For capability, the input and output pairs are 35 to 32, 73 to 56, and 84 to 64.
+For cost in cents, the pairs are 2 to 22, 9 to 105, 15 to 293, and 17 to 460.
+Slate uses a straight line between each pair and extends the first or last segment outside the anchors.
+Slate rounds to the nearest integer, with halves up.
+Capability stays in 1 through 100. Cost stays at or above one cent.
 
-Unknown fields, duplicate names, incomplete definitions, invalid ratings, invalid
-efforts, ambiguous operations, and unknown references are critical errors. They
-block logical work before dispatch. Slate reports each critical error. Legacy
-`modelFailover`, `episodeModel`, array-form `router.models`,
-`router.allowUnmeasuredEffort`, and `router.showWarnings` values are named and
-ignored. Slate performs no automatic migration.
+Unknown references or fields, repeated names in a list, and invalid values in the routing policy block dispatch.
+Slate accepts and ignores compatibility keys `modelFailover`, `episodeModel`, array-form `router.models`, `router.allowUnmeasuredEffort` and `router.showWarnings` with a warning.
 
-The shipped names `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`,
-`claude-opus-5`, `sol-6`, and `claude-sonnet-5` are withdrawn. Use `luna-6`
-for `gpt-5.6-luna`. Use `sol-6.1` for `gpt-5.6-sol` and `sol-6`. Use
-`claude-opus-5.5` for `claude-opus-5` and `claude-sonnet-5.5` for
-`claude-sonnet-5` in `include`, `replace`, `exclude`, and compressor entries.
-Terra has no replacement. Slate provides no automatic alias. A withdrawn name
-in one of those reference positions produces that position's explicit unknown-model
-error and blocks routing. A project can still define a withdrawn spelling as a
-new custom model through a complete `add` entry. That entry follows the ordinary
-custom-model rules and does not restore the former shipped definition.
+## Prompt limits and current choices
 
-`/slate effective` separates configured preferred providers from remembered
-successful providers. It shows ordinary membership, definitions, fixed efforts,
-exact permissions, compressor order, errors, warnings, and evidence limits. It
-contains no authentication material.
+The routing rule appears in every orchestrator prompt.
+Slate renders one caution line per active model with caution text. It filters line breaks, invisible control characters and Markdown structure from names and cautions.
+The rule may contain at most 19,400 portable characters and 105 lines.
+Slate counts the rule without its number or leading line break and counts only the filename of the installed procedure document.
+Slate cuts no rule text to meet the limit.
+If the rule exceeds either limit, one critical error blocks model work and appears in the prompt and dispatch refusal.
+The error gives the measured size, both limits, and the largest caution field or, for a line excess, the number of models.
+[Context budget](context-budget.md) covers the separate whole-prompt verification limit.
 
-## Prompt limits
-
-The complete logical-model prompt section includes its instructions, table
-header, formatting, and every ordinary row after sanitation. Slate rejects a
-policy above 19,400 portable characters or 105 lines. Equality is accepted.
-Nothing is truncated. The error identifies a responsible model or field.
-Portable measurement removes each installed documentation-directory prefix and
-keeps each filename. The whole-doctrine verification ceiling of 28,624 portable
-characters is separate. [context-budget.md](context-budget.md) publishes the
-current measured fixtures.
+A hidden message in orchestrator mode shows the current choice for each category, or says when none is usable.
+It is a snapshot, not a promise of which variant will run.
+The thread result names the selected variant. It does not prove a provider received a request.
+Pi can save a hidden message after a turn with tool results.
+If the write fails, Pi ends the run and reports its error.
 
 ## Completion recommendations
 
-Trusted projects can set `workflow.routingRecommendations` to `true`. At change
-completion, offer routing advice before final acceptance only when records
-support a recommendation. The setting defaults to `false`.
+Trusted projects can enable `workflow.routingRecommendations`. The default is `false`.
+At change completion, offer routing advice before final acceptance only when records support a recommendation.
+Use only current-change action records that name a dispatched logical model.
+It does not treat the whole session history as evidence.
+A logical name proves selection, not the model that executed after recovery.
 
-The evidence set contains only current-change action records that name a
-dispatched logical model. Current workflow context defines the change boundary.
-The orchestrator does not treat all session history as evidence. An action with
-no logical-model record supplies no model evidence.
-
-A recorded logical name proves the selection. It does not prove which physical
-model executed. Recovery can change the physical route. Final `model` and
-`effort` prove only Slate's latest accepted local Pi handoff, under the limits in
-§ Action contract. A failover is not evidence that one logical model has better
-capability than another.
-
-The advice separates direct observation from tentative inference. Each
-recommendation names its evidence. Existing guidance and cautions are the first
-adjustment targets. Changes to effort, ratings, provider permissions, provider
-preference, or membership need sufficient empirical evidence for that exact
-change. One result does not support a broad benchmark or capability claim.
-
-The advice is advisory and ready to copy. When the feature is enabled, the
-change package includes its routing field only when records support advice.
-Keep a no-advice result only in the research log. Do not invent a recommendation. The feature does
-not edit any file. It does not authorize a model selection, a new model, or a
-roster change.
+The orchestrator states direct observations separately from inferences and recommends changes to existing cautions first.
+Each other recommendation needs evidence for that specific change.
+The change package includes its routing field only when records support advice.
+Keep a no-advice result only in the research log. Do not invent a recommendation.
+The advice edits no file and grants no permission to select or add a model.
 
 ## Common recovery
 
-Pi retries the active physical route first with its active effort. Slate begins a
-transition only after Pi reports known retry exhaustion for an eligible temporary
-connection, timeout, rate-limit, or server failure. Authentication, billing, and
-context-window failures do not begin transient recovery. Cancellation and unknown
-exhaustion evidence stop recovery visibly.
+Pi retries the active variant first.
+Slate starts transient recovery only when Pi reports known retry exhaustion for an eligible temporary failure.
+Missing evidence, cancellation and context overflow do not start a provider switch.
 
-Recovery tries the remembered successful provider first on later actions. It then
-tries an unvisited configured preferred provider and the remaining exact provider
-map order. Providers for one logical identity are exhausted before another
-logical model or compressor entry. Each exact provider and model pair is entered
-at most once in one recovery operation.
+Worker recovery stays in the requested category.
+Slate excludes each failed or skipped provider for that recovery operation and selects again from the remaining usable variants.
+If all candidates fail, the report lists failures and any skips. Ask the user before using a higher category.
+A single provider offers no cross-provider failover.
 
-Ordinary recovery exhausts untried models at the active capability rating by
-ascending cost rating. Configured order resolves equal costs. It then alternates
-to the nearest higher and lower occupied ratings. Distance uses rating values.
-When one side is exhausted, recovery continues on the other side. A healthy main
-session never switches automatically.
+A permanent provider refusal ends the current action and produces a report starting with `Variant refused:`.
+If the report names a usable variant at another provider in the same category, use the concrete form only as the report directs.
+For a credential, payment or access refusal, tell the user before continuing.
+For a content refusal, an unclear reason or no alternate variant, ask the user how to continue.
+Do not return to the provider that refused the same task.
+A permanent refusal does not clear category memory, so the provider normally remains the first choice for later category calls.
 
-Compression follows configured entry order and never moves backward or wraps in
-one operation. A successful later entry can become the remembered start for a
-later action. Starting there excludes earlier entries until preference reset.
-A newer admission wins the freshness comparison only when the publication is
-otherwise permitted. Freshness never permits a move to an earlier entry.
-If that entry and its tail fail, Slate retains the bounded uncompressed completed
-result with a compression-failure notice. This accepted limitation can leave an
-earlier healthy compressor unused. The shipped one-entry default cannot reach it.
+Workers and main recovery share one remembered variant per category.
+Slate saves a successful category variant, including one reached during recovery. Concrete worker calls do not update category memory.
+Main recovery matches the current exact provider, model and thinking level to rated entries in the active pool.
+It uses the matched category, with routine as the minimum, and excludes the failed provider.
+Main recovery continues only within that category. A healthy main session never switches automatically.
+
+### Compression
+
+The compressor turns a completed action into a short episode.
+`router.compressor.models` sets its separate ordered list of logical models and thinking levels.
+The default is `sol-6.2` at `low`. An empty list blocks the policy.
+Compressor entries can name definitions outside the active worker pool.
+Slate requires a permitted route, credentials, and a supported thinking level for each compressor request.
+The compressor tries providers for one entry before proceeding to the next.
+Its remembered provider comes first, then the preferred provider, then providers in settings order.
+Only the compressor updates its memory.
+A successful later entry can become the starting entry for later actions.
+The compressor never goes back to earlier entries in the same session memory.
+If the remembered entry and all later entries fail, Slate keeps the bounded uncompressed result with a notice, even when an earlier entry is healthy.
 
 ## Ownership, success, and stops
 
@@ -439,15 +394,15 @@ If another recovery still runs, Slate reports it at once and starts no second mo
 Slate does not queue, replay, or retry the refused operation automatically.
 Slate checks the current state on a later request.
 
-Only a successful action publishes a remembered provider or compressor selection.
+Only a successful worker action or main recovery publishes a category variant.
+Only successful compression publishes a compressor selection.
 Failure, cancellation, interruption, and unknown outcomes publish nothing.
 Action admission order defines preference freshness. A later-started success wins
 over an earlier-started success. Preference reset invalidates publication from
 every earlier admission. Reopening or replacing a session clears preferences.
 
-Main recovery reverse-maps the active physical route. Zero logical matches stop
-and request a user model choice. Several matches also stop unless the session has
-an explicit trusted logical identity. Slate never chooses the first definition
+Main recovery stops and asks the user to choose a model if no rated match exists.
+Several rated matches also stop unless a trusted session identity resolves them. Slate never chooses the first definition
 for an unknown or ambiguous route. Main recovery stays available during handoff
 pause. An unresolved stop keeps worker dispatch paused while brief writing waits
 for the user choice.
@@ -456,7 +411,7 @@ Slate can switch the main-session model during failover.
 Slate can also apply a [private project model](configuration.md#private-project-model) at session start.
 Pi applies these switches to the current session.
 Pi saves them as defaults only when the caller requests it.
-Failover applies the fixed effort of the logical model it selects.
+Failover applies the thinking level of the selected variant.
 
 Failover can use a guard for global Pi model defaults.
 The guard attempts to restore only changes that match the switch.
@@ -477,11 +432,11 @@ formats.
 
 ## Durable facts and accepted limits
 
-Slate records the selected logical action name in a new optional history field.
-Existing `requestedModel` and `requestedEffort` fields remain physical request
-facts. Final model and effort remain actual physical and post-clamp facts.
-Existing compressor attribution remains the final physical compressor. Old
-history is never reinterpreted as logical data.
+The optional `category` field records the requested category for a category call.
+The `logicalModel` field records the selected logical name when known.
+The `requestedModel` and `requestedEffort` fields record the initial physical pair.
+The final `model` and `effort` fields record the latest accepted local Pi handoff.
+Compressor attribution records the physical compressor.
 
 Slate never automatically resubmits a completed recorded tool call. Recovery
 continues from retained worker state and persisted tool results. A model can still
@@ -539,8 +494,8 @@ in the same chain. Failed included turns outside that chain and command errors
 remain failures when a later turn succeeds. All terminal callers share one
 finalization outcome.
 
-After freeze, Slate classifies the outcome and saves the worker route provider
-preference only when the final outcome is ok. Slate then compresses the bounded
+After freeze, Slate classifies the outcome.
+Only a successful category action can save a category preference. Slate then compresses the bounded
 record or builds its bounded fallback. Slate writes episode bytes and saves the
 state reference before worker shutdown and disposal. Manager teardown starts
 or joins finalization from outside the pre-finalization worker execution.

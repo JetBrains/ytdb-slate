@@ -127,11 +127,11 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Performance reviewer", "Test-quality and structure reviewer", "Prose reviewer", "Licensing reviewer",
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
-  assert.equal(descriptionBytes, 1_449, "thread description byte budget changed; update docs/context-budget.md in the same commit");
+  assert.equal(descriptionBytes, 1_417, "thread description byte budget changed; update docs/context-budget.md in the same commit");
   assert.equal(parameterSchemaBytes, 4_012, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    5_461,
+    5_429,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 

@@ -513,7 +513,9 @@ try {
 		const withUnits = { units: [{ path: "/x", source: "npm:demo", isDirectory: true, tools: [{ name: "d", description: "d" }] }], paths: [], toolNames: [] };
 		const dEmpty = await doctrine(we.EMPTY_WORKER_EXTENSION_SET);
 		const dWith = await doctrine(withUnits);
-		check("off-doctrine", !/^11\. /m.test(dEmpty) && dWith.startsWith(dEmpty) && dWith.length > dEmpty.length, "feature-off doctrine carries no rule 11 and is the exact prefix of the with-units doctrine (byte-identical baseline)", { emptyLen: dEmpty.length, withLen: dWith.length });
+		const fixed = dEmpty.slice(0, dEmpty.indexOf("\n11. "));
+		const tail = /\n12\. (Logical model work is blocked:[^\n]+)$/.exec(dWith)?.[1];
+		check("off-doctrine", fixed.length > 0 && dWith.startsWith(fixed) && dWith.length > dEmpty.length && tail !== undefined && dEmpty === fixed + "\n11. " + tail, "worker extensions add rule 11 without changing the fixed prefix or the following routing rule text", { emptyLen: dEmpty.length, withLen: dWith.length });
 	});
 
 	await section("we-candidates", async () => {
@@ -842,7 +844,7 @@ try {
 		const labelRow = rows.find((l) => l.startsWith("   - ") && l.includes("zzz"));
 		const clean = (s) => typeof s === "string" && !/[`*#>|~]/.test(s); // WB22: no markdown/code that reads as structure
 		checkAll("inject-safety", "a newline-bearing tool name, a 2000-char label and a backtick/markdown description all render without breaking structure or exceeding the caps", [
-			["no forged numbered directive", !rows.some((l) => /^\s*12\./.test(l)), rows.filter((l) => /^\s*12\./.test(l))],
+			["no forged numbered directive", rows.filter((l) => /^\s*12\./.test(l)).length === 1 && rows.at(-1)?.startsWith("12. Logical model work is blocked:"), rows.filter((l) => /^\s*12\./.test(l))],
 			["tool row carries no markdown", clean(toolRow), toolRow],
 			["label row carries no markdown", clean(labelRow), labelRow],
 			// WB21: 3-space "- " + 128 cap + ellipsis
@@ -1373,13 +1375,12 @@ try {
 	const tailNumbers = (text) => [...text.matchAll(/\n(\d+)\. /g)].map((match) => Number(match[1])).filter((value) => value > 10);
 	await section("doctrine-logical", async () => {
 		const text = await doctrineFor();
-		const rule = "Every `thread` call supplies either `category`, or one concrete `model` with its `effort` and an optional `provider`, and a short `reason`. Slate selects the model of a category.\n   auxiliary: no judgment is needed.\n   routine: judgment is needed and no signal applies.\n   demanding: one signal applies.\n   critical: at least two signals apply, or the harm cannot be undone.\n   Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in `reason`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant.";
-		check("doctrine-logical", text.includes(rule) && !text.includes("Model routing policy:") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the trusted hook renders all category rules and no model table", text.slice(-2500));
+		check("doctrine-logical", text.includes(activeRuntime.routingRule) && text.includes(paths.FAILED_IMPLEMENTATION_DOC) && !text.includes("Model routing policy:") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the trusted hook renders the resolved routing rule and the installed procedure path", text.slice(-2500));
 	});
 	await section("doctrine-untrusted", async () => {
 		const trusted = await doctrineFor();
 		const untrusted = await doctrineFor(EMPTY_EXT, activeRuntime, false);
-		check("doctrine-untrusted", trusted.includes("Every `thread` call supplies either `category`") && !untrusted.includes("Every `thread` call supplies either `category`"), "the mode trust gate suppresses project logical policy and trusted-only tails", { trusted: trusted.length, untrusted: untrusted.length });
+		check("doctrine-untrusted", trusted.includes(activeRuntime.routingRule) && untrusted.includes(activeRuntime.routingRule) && !untrusted.includes("Follow these interaction requirements:"), "the routing rule renders in both trust cases while the other tails retain their trust gate", { trusted: trusted.length, untrusted: untrusted.length });
 	});
 	await section("doctrine-numbering", async () => {
 		const plain = await doctrineFor();
@@ -1395,7 +1396,7 @@ try {
 		const blockedLine = blocked.split("\n").find((line) => line.startsWith("11. Logical model work is blocked: "));
 		check("doctrine-inject", !text.includes("forged\n12.") && !text.includes("\u202e") && !text.includes("| forged |") && tailNumbers(text).every((n, i) => n === 11 + i)
 			&& blockedLine?.includes("Exception: BAD") && blockedLine.length <= 640 && !blocked.includes("\u202e") && !blocked.includes("\n12. forged")
-			&& !blocked.includes("Every `thread` call supplies") && tailNumbers(blocked).every((n, i) => n === 11 + i),
+			&& !blocked.includes("Choose a category for each action") && tailNumbers(blocked).every((n, i) => n === 11 + i),
 			"logical settings cannot inject guidance, and the blocked rule sanitizes and bounds policy errors", { blockedLine, tail: text.slice(-200) });
 	});
 	await section("doctrine-no-trace", async () => {
@@ -1446,14 +1447,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			trusted: { portable: 7830, lines: 82, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 7900, lines: 83, paths: 6 },
-			extensions: { portable: 9177, lines: 92, paths: 5 }, allTails: { portable: 9247, lines: 93, paths: 6 },
-			followUp: { portable: 9251, lines: 93, paths: 5 }, routing: { portable: 9230, lines: 93, paths: 5 },
-			draftFollowUp: { portable: 9321, lines: 94, paths: 6 }, draftRouting: { portable: 9296, lines: 94, paths: 6 },
-			followUpRouting: { portable: 9304, lines: 94, paths: 5 }, maximal: { portable: 9370, lines: 95, paths: 6 },
-			maximalOpen: { portable: 9568, lines: 96, paths: 6 }, maximalLinked: { portable: 9798, lines: 98, paths: 6 },
-			dogfood: { portable: 9986, lines: 120, paths: 6 },
+			trusted: { portable: 14532, lines: 103, paths: 6 },
+			untrusted: { portable: 10177, lines: 60, paths: 5 }, draft: { portable: 14602, lines: 104, paths: 7 },
+			extensions: { portable: 15879, lines: 113, paths: 6 }, allTails: { portable: 15949, lines: 114, paths: 7 },
+			followUp: { portable: 15953, lines: 114, paths: 6 }, routing: { portable: 15932, lines: 114, paths: 6 },
+			draftFollowUp: { portable: 16023, lines: 115, paths: 7 }, draftRouting: { portable: 15998, lines: 115, paths: 7 },
+			followUpRouting: { portable: 16006, lines: 115, paths: 6 }, maximal: { portable: 16072, lines: 116, paths: 7 },
+			maximalOpen: { portable: 16270, lines: 117, paths: 7 }, maximalLinked: { portable: 16500, lines: 119, paths: 7 },
+			dogfood: { portable: 16688, lines: 141, paths: 7 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1493,11 +1494,12 @@ try {
 		const over = await doctrine(largeRoster(94), () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
 		const publishedMaximalSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
-			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 98 \|\r?$/gm)];
+			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 7 \| ([\d,]+) \| 119 \|\r?$/gm)];
 			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
 		});
 		const whole = (labelSize) => {
-			const roster = largeRoster(93);
+			const roster = largeRoster(62);
+			roster.units[0].tools[61].description = "q".repeat(40);
 			return doctrine({ ...roster, units: [...roster.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => activeRuntime, true,
 				{ workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		};
@@ -1508,11 +1510,11 @@ try {
 		checkAll("doctrine-budget-boundaries", "whole-doctrine equality, first-over-limit rejection, maximum composition, and valid-router doctrine growth remain discriminatory", [
 			["whole-doctrine padding stays inside the supported label cap", labelAt >= 1 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 9676 && portable(featureOffTight) === 9750 && portable(routingWithoutDrafts) === 9659 && portable(routingWithFollowUp) === 9733 && portable(routing) === 9725 && portable(deferred) === 9799 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 96 && featureOffTight.split("\n").length === 97 && routingWithoutDrafts.split("\n").length === 96 && routingWithFollowUp.split("\n").length === 97 && routing.split("\n").length === 97 && deferred.split("\n").length === 98, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 9799 && deferred.split("\n").length === 98 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 16378 && portable(featureOffTight) === 16452 && portable(routingWithoutDrafts) === 16361 && portable(routingWithFollowUp) === 16435 && portable(routing) === 16427 && portable(deferred) === 16501 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 117 && featureOffTight.split("\n").length === 118 && routingWithoutDrafts.split("\n").length === 117 && routingWithFollowUp.split("\n").length === 118 && routing.split("\n").length === 118 && deferred.split("\n").length === 119, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 16501 && deferred.split("\n").length === 119 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
 			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 28745 && over.split("\n").length === 187 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 35447 && over.split("\n").length === 208 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1561,7 +1563,8 @@ try {
 		const basePrefix = reference.directory;
 		const membership = ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"];
 		const historicalAdds = logicalDefinitions.SHIPPED_RATED_MODELS.filter((row) => membership.slice(1).includes(row.model)).map((row) => ({
-		 model: row.model, providers: row.providers, preferredProvider: row.preferredProvider, cautions: row.cautions,
+		 model: row.model, providers: row.providers, preferredProvider: row.preferredProvider, cautions: row.cautions.map((text) => text.endsWith("Use plain engineering words and a short fixed answer form.")
+		   ? text + " After a stop, repeat with the same model and a narrower task." : text),
 		 effort: "high", capabilityRating: 73, costRating: 9, guidelines: [],
 		}));
 		const samePolicy = { router: { models: { include: membership, add: historicalAdds } } };
@@ -1584,11 +1587,14 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 2389;
-		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
-			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
+		const fullPromptAllowance = 2392;
+		const routingGrowth = [6546, 0, 0, 6699, 2073];
+		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance, routingDelta = 0) => {
+			after = fullPrompt ? after.replace(paths.FAILED_IMPLEMENTATION_DOC, "failed-implementation.md")
+				: after.replace(/\n\d+\. (?:Choose a category for each action|Logical model work is blocked:)[^\n]*(?:\n {3}[^\n]*)*/, "");
+			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length + (fullPrompt ? routingDelta : 0);
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
-				...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === portableDelta)];
+				...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length + (fullPrompt ? routingDelta : 0) === portableDelta)];
 		};
 		const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
 		const validDomains = (values) => JSON.stringify(values) === '{"options":[0,1,2,3,4,5,6,7],"trusted":[false,true],"runtime":[0,1,2,3],"extensions":[0,1,2],"change":[0,1,2,3,4],"paused":[false,true],"perspective":[false,true],"optional":[false,true]}'
@@ -1607,8 +1613,8 @@ try {
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
-				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
-				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, fullPromptAllowance - 1)[0];
+				if (!compare(before, after, trusted, fullPromptAllowance, routingGrowth[index]).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
+				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, fullPromptAllowance - 1, routingGrowth[index])[0];
 				if (index === 4) fixedCount++;
 				else count++;
 			}
@@ -1622,20 +1628,20 @@ try {
 			ref === "HEAD" ? /^Original doctrine reference rejected: commit identity$|^Cannot read original doctrine base d8bca25ef8947e370a92a68a4d98d0e2ec9f1a53: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree\.\n/
 				: /^Original doctrine reference rejected: commit identity$/)));
 		const provenanceControls = await Promise.all([{ ...reference, register: mode.registerSlateMode }, { ...reference, create: logicalRuntime.createLogicalRuntime }, { ...reference, directory: prefix }].map((selected) => rejects(() => verifyReference(selected), /provenance/)));
-		const excess = (base, candidate) => "x".repeat(base.split(basePrefix).join("").length - candidate.split(prefix).join("").length + fullPromptAllowance + 1);
-		const rendererControls = ["   routine:", "   Signals:"].map((line) => {
-			const grown = unmodified.replace(line, line + excess(before, unmodified));
-			return [`category rule growth at ${line.trim()}`, compare(before, unmodified, true).every(Boolean) && !compare(before, grown, true)[0]];
+		const excess = (base, candidate, routeDelta) => "x".repeat(base.split(basePrefix).join("").length - candidate.split(prefix).join("").length + fullPromptAllowance + routeDelta + 1);
+		const rendererControls = ["   | routine |", "   Signals:"].map((line) => {
+			const grown = unmodified.replace(line, line + excess(before, unmodified, routingGrowth[0]));
+			return [`category rule growth at ${line.trim()}`, compare(before, unmodified, true, fullPromptAllowance, routingGrowth[0]).every(Boolean) && !compare(before, grown, true, fullPromptAllowance, routingGrowth[0])[0]];
 		});
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
 		const fixedCurrent = await doctrine(EMPTY_EXT, () => newRuntimes[4], true, { workerAskIntervalMinutes: 1440 });
-		const fixedAfter = fixedCurrent.replace("   critical:", "   critical:" + excess(fixedBefore, fixedCurrent));
-		requireOriginal(fixedCurrent.split(prefix).join("").length === 7831, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
+		const fixedAfter = fixedCurrent.replace("   | critical |", "   | critical |" + excess(fixedBefore, fixedCurrent, routingGrowth[4]));
+		requireOriginal(fixedCurrent.split(prefix).join("").length === 9907, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
 			const current = await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 }, { paused });
-			const changed = current + (paused ? excess(pausedBefore, current) : "");
-			return compare(pausedBefore, changed, true)[0] === !paused;
+			const changed = current + (paused ? excess(pausedBefore, current, routingGrowth[0]) : "");
+			return compare(pausedBefore, changed, true, fullPromptAllowance, routingGrowth[0])[0] === !paused;
 		}));
 		const exportedMode = join(root, "extension", "mode.ts"), savedMode = readFileSync(exportedMode);
 		let exportControl;
@@ -1649,7 +1655,7 @@ try {
 			["one character less than the measured allowance rejects a trusted matrix pair", rejectsSmallerAllowance],
 			["candidate-derived hook, runtime, and paths", provenanceControls.every(Boolean), provenanceControls],
 			["changed exported source bytes", exportControl],
-			["fixed project input exposes logical prompt growth", compare(fixedBefore, fixedCurrent, true).every(Boolean) && !compare(fixedBefore, fixedAfter, true)[0]],
+			["fixed project input exposes logical prompt growth", compare(fixedBefore, fixedCurrent, true, fullPromptAllowance, routingGrowth[4]).every(Boolean) && !compare(fixedBefore, fixedAfter, true, fullPromptAllowance, routingGrowth[4])[0]],
 			["paused-only growth is visible", pausedControls.every(Boolean), pausedControls],
 			...rendererControls,
 			["duplicate and missing domain members", !validDomains({ ...domains, paused: [false, false] }) && !validDomains({ ...domains, options: domains.options.slice(1) })],
@@ -1788,7 +1794,7 @@ try {
 			["pointer is unconditional and unique", [trusted, untrusted, published].every((text) => pointer(text).length === 1 && protect(pointer(text)[0], pointerDuties)), [pointer(trusted), pointer(untrusted)]],
 			["sample pointers reject absence, absolute paths, duplicates, and an incorrect prefix count", pointerResults.join() === "true,false,false,false,false", pointerResults],
 			["sample duties need required text and one original occurrence", JSON.stringify(dutyResults) === "[[true,true],[false,false],[true,false]]", dutyResults],
-			["fixed pointers add no installed prefix", [trusted, untrusted, published].every((text, i) => fixedPrefixes(text, [5, 4, 6][i])), directory],
+			["fixed pointers add no installed prefix", [trusted, untrusted, published].every((text, i) => fixedPrefixes(text, [6, 5, 7][i])), directory],
 			["loading clauses occur once in each original pointer", countOriginal(pointer(trusted)[0], pointerDuties) && countOriginal(pointer(untrusted)[0], pointerDuties), pointerDuties.map(([name]) => name)],
 			["tactical requirements and original occurrence counts", protect(tactical, tacticalDuties) && countOriginal(tactical, tacticalDuties), tactical],
 			["rationale retains its installed document", rationale.includes(paths.DESIGN_PRINCIPLES_DOC), rationale],
@@ -2925,7 +2931,7 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 				["marker exists without track acceptance after machine gates, packet, and blocking notes", /after required machine gates and the track packet are complete/.test(markerRule) && /[Aa]ll blocking user notes are resolved/.test(markerRule) && /When track acceptance is mandatory/.test(markerRule), markerRule],
 				["late areas require immediate proof judgment, complete-set transitions, completed-range coverage, and no retrospective design gate", /judges and records its four-part proof at once/.test(riskLifecycle) && /A sufficient proof recomputes the\s+complete required routine reviewer set/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle) && /Completed work\s+receives no retrospective design gate/.test(riskLifecycle), riskLifecycle],
 				["NAMED and SKIPPED do not select reviewers, while size excludes documentation-only tracks", /`NAMED` and `SKIPPED` areas do not select reviewers/.test(reviews) && /size above 100 counted lines selects Reviewer I for a code or mixed track, but\s+not for a documentation-only track/.test(reviews), reviews.slice(0, 4000)],
-				["no-area orchestrator choice uses ordinary logical guidance without a tier threshold or mandatory user gate", /the orchestrator selects a\s+logical model under the ordinary action guidance/.test(workflow) && /action fit, capability, cost, guidance, and cautions/.test(workflow) && /uses no\s+sourced-tier threshold, highest-tier fallback, or mandatory user-choice gate/.test(workflow) && /ordinary logical-model membership, fixed effort, and dispatch restrictions/.test(workflow), workflow.match(/For implementation of a track with no proved area[\s\S]*?(?=\n\n\[blast-radius)/)?.[0]],
+				["no-area category choice preserves the dispatch restrictions and adds no minimum or user gate", workflow.match(/^::tw-no-area-category[^\n]*(?:\n[^\n]+){2}/gm)?.join() === "::tw-no-area-category For implementation of a track with no proved area, the orchestrator chooses a category by the routing rule in its prompt.\nThe absence of a proved area sets no minimum category, selects no highest category and adds no user decision.\nThe active pool, the rated thinking levels and the dispatch restrictions still apply.", workflow.match(/^::tw-no-area-category[^\n]*(?:\n[^\n]+){2}/m)?.[0]],
 				["empty-set routine review and user-fix verification have separate durable verdicts", /empty set reports\s+routine implementation review as `NOT REQUIRED`/.test(workflow) && /including when the track has no proved area[\s\S]*?separate from routine implementation review/.test(workflow) && /owning research log gives routine implementation review and user-requested-fix\s+verification as separate verdicts/.test(userNotes) && /neither a proved area nor a\s+size-triggered Reviewer I/.test(userNotes), { workflow: workflow.match(/For a user-review fix range[\s\S]*?(?=\n\nThe correction)/)?.[0], record: userNotes.match(/The owning research log gives routine implementation review[\s\S]*?(?=\n\nThe coverage register)/)?.[0] }],
 				["P11 is one exact independently specified policy unit", p11Resolution.count === 1 && p11 === expectedP11, { resolution: p11Resolution, expected: expectedP11 }],
 				["benign text outside P11 preserves one exact unit", benignP11.count === 1 && benignP11.text === expectedP11, benignP11],
@@ -4815,7 +4821,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "8fbee0db5c7a1fb038a148dbce0d67832cd6fae568186297daaaeffc9178de7f";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "0fb1c0b748cbb2fd3bcf896a30a9b06de32e3214ef4887d99c3b105540b761b1";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },

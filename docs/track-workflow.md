@@ -222,10 +222,9 @@ Acceptance follows § Delivery and termination.
 | 11 | unreported failure | one area reviewer for unreported failures | every track that proves the area |
 <!-- focus-area-table:end -->
 
-For implementation of a track with no proved area, the orchestrator selects a logical model under the ordinary action guidance.
-The orchestrator considers action fit, capability, cost, guidance, and cautions.
-The selection uses no sourced-tier threshold, highest-tier fallback, or mandatory user-choice gate.
-The ordinary logical-model membership, fixed effort, and dispatch restrictions still apply.
+::tw-no-area-category For implementation of a track with no proved area, the orchestrator chooses a category by the routing rule in its prompt.
+The absence of a proved area sets no minimum category, selects no highest category and adds no user decision.
+The active pool, the rated thinking levels and the dispatch restrictions still apply.
 
 [blast-radius.md](blast-radius.md) defines each area and owns the canonical copy of this table.
 
@@ -754,7 +753,7 @@ State direct observations separately from tentative inferences.
 Tie each recommendation to the evidence that supports it.
 Keep the advice short and ready to copy.
 
-Recommend changes to existing guidance or cautions first.
+::tw-routing-advice-order Recommend changes to existing cautions first.
 Recommend another entry change only when empirical evidence is sufficient for that specific change.
 Do not derive broad capability claims from weak evidence.
 Do not invent a recommendation when the records support none.
