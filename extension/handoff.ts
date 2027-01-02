@@ -439,14 +439,14 @@ export function registerSlateHandoff(
 		} catch { /* A notice failure does not change the request. */ }
 	};
 	const continuationNotice = (owner: NormalReset) => owner.refused
-		? "slate: Pi refused the reset."
+		? "slate: Pi refused the reset, and"
 		: "slate: the reset is in effect, but";
 	const endReset = (reloadContext?: ExtensionContext) => {
 		sessionLoad++;
 		clearHandoffRequest();
 		if (reset?.kind === "normal" && reloadContext) {
 			reportNormal(reloadContext, reset.refused || reset.request.result === "verified"
-				? `${continuationNotice(reset)} ${reset.refused ? "The" : "the"} session reload stopped the request for the next run.`
+				? `${continuationNotice(reset)} the session reload stopped the request for the next run.`
 				: "slate: Slate cancelled the normal handoff because the session reloaded.");
 		}
 		reset?.stop();
@@ -668,12 +668,12 @@ export function registerSlateHandoff(
 					return;
 				}
 				owner.refused = true;
-				reportNormal(ctx, "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. Tell the user and continue with the next step without another handoff.");
+				reportNormal(ctx, "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.");
 				if (owner.overlapped || !checkNormalContext(ctx, owner)) return;
 			} else if (!request.result) {
 				reportNormal(ctx, withResetChoices("slate: Pi completed compaction, but Slate could not verify a stored reset."));
 			}
-			if (owner.refused || (outcome.error === undefined && request.result === "verified" && !request.finishFailed)) {
+			if (owner.refused || (request.result === "verified" && !request.finishFailed)) {
 				owner.phase = "continuing";
 				watchMarker(ctx, owner);
 				// Give prompts queued behind the reset a chance to start first.
@@ -703,7 +703,7 @@ export function registerSlateHandoff(
 					if (!checkNormalContext(ctx, owner, true) || owner.continuationRequested) return;
 					if (owner.refused ? !acceptingCallOnBranch(ctx, owner) : !resetStillCurrent(ctx, owner.request)) {
 						reportNormal(ctx, owner.refused
-							? "slate: Pi refused the reset. The accepting handoff call is not on the current branch. Slate did not request a run."
+							? `${continuationNotice(owner)} the accepting handoff call is not on the current branch. Slate did not request a run.`
 							: resetNoLongerCurrent);
 						releaseNormal(owner);
 						return;

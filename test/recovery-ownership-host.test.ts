@@ -5222,9 +5222,10 @@ export default (pi: any) => {
 		if (shortHistory) {
 			const early = scenario === "short history early prompt";
 			const refusal = /Pi refused the handoff reset because the history is short/;
-			const notice = paused ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/ : refusal;
+			const notice = (text: string) => paused ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/.test(text)
+				: text === "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.";
 			const expectedRuns = paused ? 1 : repeatRefusal ? 3 : 2;
-			await waitUntil(() => notices.some(text => notice.test(text)), "short history refusal notice");
+			await waitUntil(() => notices.some(notice), "short history refusal notice");
 			await waitUntil(() => settlementAborts.length >= expectedRuns, "short history runs settle");
 			await within(competingRun ?? Promise.resolve(), "early prompt settles");
 			for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => setImmediate(resolve));
@@ -5237,7 +5238,7 @@ export default (pi: any) => {
 			assert.equal(entries.some(entry => entry.type === "compaction"), false);
 			const reports = entries.filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
 			assert.equal(reports.length, repeatRefusal ? 2 : 1);
-			assert.ok(reports.every(entry => entry.type === "custom_message" && !entry.display && notice.test(String(entry.content))));
+			assert.ok(reports.every(entry => entry.type === "custom_message" && !entry.display && notice(String(entry.content))));
 			if (paused) {
 				const saved = entries.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
 				assert.ok(saved?.type === "custom" && (saved.data as { paused: boolean }).paused);

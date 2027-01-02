@@ -362,7 +362,7 @@ for (const scenario of ["automatic", "paused", "other error", "early run", "wait
 		if (scenario === "early run") f.countRun();
 		f.pending()!.onError!(new Error(scenario === "other error" ? "Nothing to compact (different reason)" : "Nothing to compact (session too small)"));
 		await started;
-		const refusal = "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. Tell the user and continue with the next step without another handoff.";
+		const refusal = "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.";
 		const notice = scenario === "paused" ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/
 			: scenario === "other error" ? /Nothing to compact \(different reason\)/ : refusal;
 		if (typeof notice === "string") assert.equal(f.notices[0], notice);
@@ -381,12 +381,16 @@ for (const scenario of ["automatic", "paused", "other error", "early run", "wait
 		}
 		await f.marker();
 		await tick();
-		const failure = { "branch move": /accepting handoff call is not on the current branch/, "send failure": /could not request the next run: Error: send denied/,
-			"queue failure": /could not queue the next run: Error: defer denied/, reload: /session reload stopped the request/, "idle limit": /could not start the next run/ };
+		const failure = {
+			"branch move": "the accepting handoff call is not on the current branch. Slate did not request a run.",
+			"send failure": "Slate could not request the next run: Error: send denied",
+			"queue failure": "Slate could not queue the next run: Error: defer denied",
+			reload: "the session reload stopped the request for the next run.",
+			"idle limit": "Slate could not start the next run.",
+		};
 		if (scenario in failure) {
 			assert.equal(f.notices.length, scenario === "send failure" ? 3 : 2);
-			assert.match(f.notices[1]!, failure[scenario as keyof typeof failure]);
-			assert.match(f.notices[1]!, /^slate: Pi refused the reset\./);
+			assert.equal(f.notices[1], `slate: Pi refused the reset, and ${failure[scenario as keyof typeof failure]}`);
 		} else assert.equal(f.notices.length, 1);
 		const next = f.messages.filter(message => message.customType === "slate-normal-handoff");
 		assert.equal(next.length, scenario === "automatic" || scenario === "send failure" ? 1 : 0);
