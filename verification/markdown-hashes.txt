@@ -6,7 +6,7 @@
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-5a8ca2f10e52d5aa7fb975c4e8ca1be5b7465ebe3d2c0c590bf1894987d400e7  AGENTS.md
+6636eed755acd4bddc18f508444aa50b5854349d600f6b0fc10af9727ac65bbe  AGENTS.md
 
 b9ab9577e9a66cea9a4b6c25f85e2ca177d62fd3d0ec9527e567f65e7b5c2f82  CHANGELOG.md
 
@@ -20,7 +20,7 @@ fa42a491b0a03e9a03c8b69ea08e193e6d0d4cd0f92a573a875cb0a4e6a4f5d6  README-GUIDELI
 
 7e7200b4c449732d85347c8d1c3f9c822920f62f5e93afecc06722a194eef85a  docs/change-records.md
 
-9123fba9e0f9f47d186e0ee641bcd62b55fd55177a4fcc6de878ab6f4d89db12  docs/configuration.md
+0b86f3363cdb8e03b1b4b2f6461e0cc6c97be0d234c6190ff4de375567ffab8b  docs/configuration.md
 
 b1e9cffa23c8b8c93444550efffdcaf33faa67e22cdf407fd14d979e051e72c3  docs/context-budget.md
 
@@ -88,7 +88,7 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 
 57eb02fb9b76ca0b1f7f154ca78f095998d8d379a25c1e502df599392ec0901d  docs/writing-guidance.md
 
-00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
+62e78bb405cb6d91d3815c2b1518b3c7d43fafc0f2c5c78a92e2799a5ee06d8f  research/README.md
 
 60af5ef15c1c65428d940d37133f2e2064be016fcd78d2e424dd0708f9c74680  research/anthropic.md
 
@@ -97,6 +97,10 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 e9f74ea03dd24d6b407c7828ea906369bad54fcd4a8baeb51c31bd0721ea2ce5  research/digest-v6.md
 
 31c013f106c6fe120faa695710b6cb935b6a368f81502087177d3ef441c5eb1e  research/gaps.md
+
+0540c23d9685d24a702d3fc4901b322b9dcd994ea13922c1708ec34552c49238  research/model-rating-guideline.md
+
+c53e6505daee479f93f378d51ea30924443a49d28761b004ad687985d2855103  research/model-ratings-2027-01-01.md
 
 ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/openai.md
 
