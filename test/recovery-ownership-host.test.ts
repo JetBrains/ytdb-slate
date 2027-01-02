@@ -4455,7 +4455,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 for (const scenario of [
 	"single", "batch", "latest brief", "context budget", "paused explicit", "maximum brief", "oversize brief", "blank brief",
 	"deferred prompt", "run before reset", "branch move", "abort", "steer", "follow-up", "extension input", "hidden input",
-	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "tool lifetime",
+	"queued during compaction", "blocked commands", "short history", "short history paused", "short history waiting prompt", "short history early prompt", "replaced summary", "newer compaction", "save failures", "purpose refusal", "tool lifetime",
 	"replacement after acceptance", "recovery ownership", "preparation fault", "unverified entry", "no model",
 	"retry stopped", "retry exhausted", "retry success", "retry disabled", "overflow omitted",
 	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
@@ -4482,6 +4482,8 @@ for (const scenario of [
 			else process.env.PI_CODING_AGENT_DIR = previous;
 			rmSync(root, { recursive: true, force: true });
 		});
+		const shortHistory = scenario.startsWith("short history");
+		const repeatRefusal = scenario === "short history waiting prompt";
 		const requested = scenario.startsWith("request ");
 		const requestDuringTool = scenario.startsWith("request tool");
 		const requestDuringText = scenario.startsWith("request text");
@@ -4572,7 +4574,7 @@ export default (pi: any) => {
 		}));
 		const brief = scenario === "blank brief" ? " \n " : scenario === "maximum brief" ? "🪵".repeat(6000)
 			: scenario === "oversize brief" ? "🪵".repeat(6001) : " \nExact brief: 🪵\n ";
-		const paused = scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary" || scenario === "cancelled purpose reused";
+		const paused = scenario === "short history paused" || scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary" || scenario === "cancelled purpose reused";
 		const notices: string[] = [];
 		const requests: string[][] = [];
 		const providers: string[] = [];
@@ -4605,7 +4607,7 @@ export default (pi: any) => {
 			usage: { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		});
-		if (scenario !== "short history") {
+		if (!shortHistory) {
 			for (let index = 0; index < 3; index++) {
 				sessionManager.appendMessage({ role: "user", content: `old user ${index}`, timestamp: Date.now() });
 				sessionManager.appendMessage(answer([{ type: "text", text: `old answer ${index}` }]));
@@ -4630,7 +4632,7 @@ export default (pi: any) => {
 				...(scenario === "batch" || recovery || failedAttempt ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
 			] : replaceBrief && requests.length === 2
 				? [{ type: "toolCall", id: "handoff-replaces", name: "handoff", arguments: { brief } }]
-				: secondReset && scenario !== "second hard reset" && requests.length === 2
+				: (repeatRefusal || (secondReset && scenario !== "second hard reset")) && requests.length === 2
 					? [{ type: "toolCall", id: "handoff-again", name: "handoff", arguments: { brief: "second reset brief" } }]
 					: [{ type: "text", text: overlap && requests.length === 2 ? "overlapping reply" : "fixture reply" }];
 			const fail = ((recovery || failedAttempt) && requests.length === 2) ||
@@ -4680,7 +4682,7 @@ export default (pi: any) => {
 		}
 		const makeServices = () => createAgentSessionServices({
 			cwd: root, agentDir, modelRuntime,
-			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
+			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: shortHistory ? 20_000 : 8 } }, { projectTrusted: true }),
 			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [
 				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), counted ? capture : resolve("extension/index.ts"),
 			], extensionFactories: [{
@@ -4769,7 +4771,7 @@ export default (pi: any) => {
 							writeFileSync(join(agentDir, "slate.json"), JSON.stringify({}));
 						}
 						if (scenario === "reload before reset" || scenario === "reload without workflow") await session.reload();
-						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
+						if (scenario === "second normal reset" || scenario === "second hard reset" || repeatRefusal) await session.prompt("prompt behind reset");
 						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
 						if (scenario === "replacement after acceptance") assert.equal((await host.newSession()).cancelled, false);
 						if (scenario === "branch move") {
@@ -4959,6 +4961,11 @@ export default (pi: any) => {
 				return input(...args);
 			});
 		}
+		if (scenario === "short history early prompt") session.subscribe(event => {
+			if (event.type === "compaction_end" && event.reason === "manual" && !event.result && !competingRun) {
+				competingRun = session.prompt("prompt after compaction ends");
+			}
+		});
 		let reload: Promise<void> | undefined;
 		if (scenario === "reload after storage") session.subscribe(event => {
 			if (event.type === "compaction_end" && event.result) reload = session.reload();
@@ -5415,8 +5422,55 @@ export default (pi: any) => {
 			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction" || (entry.type === "custom" && entry.customType === "slate-handoff-purpose")), false);
 			return;
 		}
+		if (shortHistory) {
+			const early = scenario === "short history early prompt";
+			const refusal = /Pi refused the handoff reset because the history is short/;
+			const notice = (text: string) => paused ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/.test(text)
+				: text === "slate: Pi refused the handoff reset because the history is short. The conversation stays unchanged. The orchestrator should tell the user and continue with the next step without another handoff.";
+			const expectedRuns = paused ? 1 : repeatRefusal ? 3 : 2;
+			await waitUntil(() => notices.some(notice), "short history refusal notice");
+			await waitUntil(() => settlementAborts.length >= expectedRuns, "short history runs settle");
+			await within(competingRun ?? Promise.resolve(), "early prompt settles");
+			for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => setImmediate(resolve));
+			await within(session.waitForIdle(), "short history is idle");
+			assert.equal(settlementAborts.length, expectedRuns);
+			assert.equal(continuationRequests, paused || early ? 0 : 1);
+			assert.equal(requests.length, expectedRuns);
+			assert.equal(sessionManager.getSessionId(), sessionId);
+			const entries = sessionManager.getBranch();
+			assert.equal(entries.some(entry => entry.type === "compaction"), false);
+			const reports = entries.filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
+			assert.equal(reports.length, repeatRefusal ? 2 : 1);
+			assert.ok(reports.every(entry => entry.type === "custom_message" && !entry.display && notice(String(entry.content))));
+			if (paused) {
+				const saved = entries.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
+				assert.ok(saved?.type === "custom" && (saved.data as { paused: boolean }).paused);
+				await session.prompt("prompt blocked by pause");
+				assert.equal(requests.length, 1);
+			} else {
+				const nextInput = requests[1]!.join("\n");
+				assert.match(nextInput, /accepting user prompt/);
+				if (early) {
+					assert.match(nextInput, /prompt after compaction ends/);
+				} else assert.match(nextInput, refusal);
+				if (repeatRefusal) {
+					assert.match(nextInput, /prompt behind reset/);
+					assert.match(requests[2]!.join("\n"), /second reset brief/);
+					assert.equal(requests[2]!.filter(text => refusal.test(text)).length, 3);
+				}
+			}
+			if (early) {
+				await within(session.prompt("prompt after short history refusal"), "prompt after short history refusal settles");
+				await within(session.waitForIdle(), "short history is idle after the later prompt");
+				assert.equal(requests.length, expectedRuns + 1);
+				const laterInput = requests[expectedRuns]!.join("\n");
+				assert.match(laterInput, refusal);
+				assert.match(laterInput, /accepting user prompt/);
+			}
+			return;
+		}
 		const failure = {
-			"short history": /Nothing to compact/, "replaced summary": /could not verify the stored compaction/,
+			"replaced summary": /could not verify the stored compaction/,
 			"state save alone": /could not save its state/, "purpose write alone": /could not mark the purpose as used/,
 			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
 			"redacted marker after abort": /accepting run stopped/, "reload without workflow": /cancelled.*reload/i,
