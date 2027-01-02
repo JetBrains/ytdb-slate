@@ -446,7 +446,8 @@ predicates.
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
 Re-run the resolver suite after a change to any covered production module,
-doctrine source, workflow contract, import edge, or published budget figure.
+`extension/default-model-list.json`, doctrine source, workflow contract, import edge,
+or published budget figure.
 `verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
@@ -621,9 +622,9 @@ Before you edit `README.md`, read `README-GUIDELINES.md`.
 - The exact `files` whitelist is `extension`, `docs`, `README.md`, `CHANGELOG.md`, `LICENSE`. The root changelog ships with no `pi.changelogPath` override. Packaging guards require its packed path and every `## ` heading to be exactly `## [X.Y.Z]`. Zero entries are valid. Each guard has a violating self-test mutation.
 - Keep `"keywords": ["pi-package"]` — it is what lists the package in the pi.dev gallery.
 
-`verification/run-packaging-checks.sh` enforces every rule above. It asserts the manifest, and it also asserts the *real* file list from `npm pack --dry-run`, because the manifest alone proves too little. npm expands a whitelisted directory **recursively**, and a `files` whitelist makes `.npmignore` and `.gitignore` inert. A stray file under `extension/` or `docs/` therefore ships behind a correct manifest.
+`verification/run-packaging-checks.sh` checks the manifest and the *real* file list from `npm pack --dry-run`. npm expands a directory in `files` **recursively**, so a stray file under `extension/` or `docs/` can ship with a correct manifest. A root `.npmignore` or `.gitignore` rule does not exclude files included by `files`. A rule in either ignore file inside a listed directory can remove a required file. The guards require `CHANGELOG.md` and exactly one `extension/default-model-list.json` by name. They also require each doctrine document whose path the driver derives from extension code.
 
-The pack policy answers that risk. It permits `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts` and `extension/**/*.mjs`, and it rejects junk and secrets. It also requires every doctrine doc that the extension references. `verification/README.md` gives the details.
+The pack policy answers that risk. It permits `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts`, `extension/**/*.mjs` and `extension/default-model-list.json`. The pack policy rejects junk and secrets. It permits no other JSON file under `extension/`. The pack policy also requires every doctrine doc that the extension references. `verification/README.md` gives the details.
 
 **The permitted kinds include `extension/**/*.mjs`, and that is deliberate.** The shipped writing checker is dependency-free plain JavaScript. It runs as a command and inside a hot turn hook without a transpiler. The pack policy must permit this runtime command. `verification/package-content-check.mjs` enumerates runtime commands independently. It proves that each has one exported path and packed file.
 

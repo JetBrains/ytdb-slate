@@ -1,11 +1,15 @@
 import {
 	DEFAULT_LOGICAL_MODEL_NAMES,
-	LOGICAL_MODEL_EFFORTS,
-	NEW_RATED_MODELS,
-	SHIPPED_COMPRESSOR_MODELS,
-	SHIPPED_RATED_MODELS,
+	DEFAULT_MODEL_LIST,
 	DEFAULT_REPLACEMENT_EFFORT,
+	LOGICAL_MODEL_EFFORTS,
+	NEW_MODEL_NAMES,
+	SHIPPED_COMPRESSOR_MODELS,
 	isLogicalModelName,
+	isModelRating as rating,
+	isPiModelId,
+	isProviderKey,
+	type DefaultModelListResult,
 	type LogicalModelEffort,
 	type RatedModel,
 } from "./logical-model-definitions.ts";
@@ -24,12 +28,13 @@ export interface ResolveLogicalPolicyInput {
 }
 
 type UnknownRecord = Record<string, unknown>;
-const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]*$/;
-const EXACT_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/;
 const LEGACY_ROUTER_KEYS = ["allowUnmeasuredEffort", "showWarnings"] as const;
 const ROUTER_KEYS = new Set(["models", "compressor", "minimumRatings", "priceRange", ...LEGACY_ROUTER_KEYS]);
 const DEFINITION_KEYS = new Set(["model", "capabilityRating", "effort", "costRating", "preferredProvider", "providers", "guidelines", "cautions"]);
-const NEW_MODEL_NAMES = NEW_RATED_MODELS.map(({ model }) => model);
+const REQUIRED_DEFAULT_MODEL_NAMES = new Set([
+	...DEFAULT_LOGICAL_MODEL_NAMES, ...NEW_MODEL_NAMES, ...Object.keys(DEFAULT_REPLACEMENT_EFFORT),
+	...SHIPPED_COMPRESSOR_MODELS.map(({ model }) => model),
+]);
 
 function deepFreeze<T>(value: T): T {
 	if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
@@ -47,9 +52,6 @@ function record(value: unknown): UnknownRecord | undefined {
 }
 function read(value: UnknownRecord, key: string, errors: string[], path: string): unknown {
 	try { return value[key]; } catch { errors.push(`${path}.${key} could not be read.`); return undefined; }
-}
-function rating(value: unknown): value is number {
-	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100;
 }
 function effort(value: unknown): value is LogicalModelEffort {
 	return typeof value === "string" && (LOGICAL_MODEL_EFFORTS as readonly string[]).includes(value);
@@ -70,15 +72,15 @@ function providerMap(value: unknown, path: string, errors: string[]): Record<str
 	const result = Object.create(null) as Record<string, string>;
 	for (const key of keys(input, path, errors)) {
 		const model = read(input, key, errors, path);
-		if (!PROVIDER_NAME.test(key) || key === "__proto__" || key === "prototype" || key === "constructor") errors.push(`${path} has invalid provider ${JSON.stringify(key)}.`);
-		else if (typeof model !== "string" || !EXACT_ID.test(model)) errors.push(`${path}.${key} must be one exact Pi model identifier.`);
+		if (!isProviderKey(key)) errors.push(`${path} has invalid provider ${JSON.stringify(key)}.`);
+		else if (!isPiModelId(model)) errors.push(`${path}.${key} must be one exact Pi model identifier.`);
 		else result[key] = model;
 	}
 	if (Object.keys(result).length === 0) errors.push(`${path} must permit at least one exact provider route.`);
 	return result;
 }
 function validPreferred(value: unknown, providers: Readonly<Record<string, string>> | undefined, path: string, errors: string[]): value is string {
-	if (typeof value !== "string" || !PROVIDER_NAME.test(value)) errors.push(`${path}.preferredProvider must be one exact provider name.`);
+	if (!isLogicalModelName(value)) errors.push(`${path}.preferredProvider must be one exact provider name.`);
 	else if (providers && !own(providers, value)) errors.push(`${path}.preferredProvider must be present in ${path}.providers.`);
 	else return true;
 	return false;
@@ -175,12 +177,21 @@ function readCategorySettings(router: UnknownRecord | undefined, errors: string[
 	return { minimumRatings, priceRange };
 }
 
-export function resolveCategoryModelPolicy(input: ResolveLogicalPolicyInput): Readonly<CategoryPolicyResolution> {
+export function resolveCategoryModelPolicy(
+	input: ResolveLogicalPolicyInput,
+	defaultList: DefaultModelListResult = DEFAULT_MODEL_LIST,
+): Readonly<CategoryPolicyResolution> {
 	const errors: string[] = [];
 	const warnings: string[] = [];
 	const router = input.trusted ? readCurrentConfig(input.projectConfig, errors, warnings) : undefined;
 	const settings = readCategorySettings(router, errors);
-	const definitions = new Map(SHIPPED_RATED_MODELS.map((item) => [item.model, item]));
+	if ("errors" in defaultList) return deepFreeze({ errors: [...defaultList.errors, ...errors], warnings });
+	const definitions = new Map(defaultList.models.map((item) => [item.model, item]));
+	const missing = [...REQUIRED_DEFAULT_MODEL_NAMES].filter((model) => !definitions.has(model));
+	if (missing.length) return deepFreeze({
+		errors: [...missing.map((model) => `${defaultList.source}: models[${JSON.stringify(model)}] is required by the shipped model policy.`), ...errors],
+		warnings,
+	});
 	const modelsValue = router && own(router, "models") ? read(router, "models", errors, "router") : undefined;
 	let models: UnknownRecord | undefined;
 	if (modelsValue !== undefined) {
@@ -252,17 +263,18 @@ export function resolveCategoryModelPolicy(input: ResolveLogicalPolicyInput): Re
 	}
 	if (compressor.length === 0 && !errors.some((message) => message.includes("compressor.models must not be empty"))) errors.push("No usable compressor entry remains.");
 	if (errors.length > 0) return deepFreeze({ errors, warnings });
-	let initial = include ?? DEFAULT_LOGICAL_MODEL_NAMES;
-	if (!include) {
+	let initial = include ?? defaultList.enabled;
+	if (models && !include) {
 		const restricted = excluded.size > 0 || addedNames.length > 0 || replacesProviders;
 		const namesNewModel = NEW_MODEL_NAMES.some((name) => !addedNames.includes(name)
 			&& (excluded.has(name) || replacedNames.has(name) || compressor.some((item) => item.model === name)));
 		if (restricted && !namesNewModel) {
+			initial = DEFAULT_LOGICAL_MODEL_NAMES;
 			const omitted = NEW_MODEL_NAMES.filter((name) => !addedNames.includes(name));
 			if (omitted.length > 0) {
 				warnings.push(`The default pool omits ${omitted.join(", ")} for this configuration. Use router.models.include to list all models you want to enable.`);
 			}
-		} else initial = [...initial, ...NEW_MODEL_NAMES];
+		} else initial = [...DEFAULT_LOGICAL_MODEL_NAMES, ...NEW_MODEL_NAMES];
 	}
 	const ordinary = [...new Set([...initial, ...addedNames])].filter((name) => !excluded.has(name)).map((name) => definitions.get(name)!);
 	const definitionObject = Object.assign(Object.create(null) as Record<string, RatedModel>, Object.fromEntries(definitions));

@@ -6,7 +6,7 @@
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-8e118a5434d06b13d47287603df937773da62004e3cd11e10a1f28ff6c8c282f  AGENTS.md
+7a10fd197a2bf8ad02e0de56220779a305caa06345dc26ba16f49a1b697da302  AGENTS.md
 
 b9ab9577e9a66cea9a4b6c25f85e2ca177d62fd3d0ec9527e567f65e7b5c2f82  CHANGELOG.md
 
@@ -36,7 +36,7 @@ dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-fo
 
 6bd983c57774223aa56b05bddd6c8ad94812ed1f7dbe2c1bce53e9e3847082dd  docs/maps.md
 
-d0d48dec8b4e98777a5f0f068537bf834cbf195b61dde460874a1893da4ee508  docs/model-routing.md
+a61bc8561531fcbd45ee8db43a3063665b8b1d7039503cd5d36d06d0d76ecf3b  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -98,7 +98,7 @@ e9f74ea03dd24d6b407c7828ea906369bad54fcd4a8baeb51c31bd0721ea2ce5  research/diges
 
 31c013f106c6fe120faa695710b6cb935b6a368f81502087177d3ef441c5eb1e  research/gaps.md
 
-2331f2eb42e33f85a98164017cfe2ca5bf57e192bc9ec6313d0bfbf9b8e47966  research/model-rating-guideline.md
+0bced18f18407878ee5e025331b3fc0a1cefdaa7318dfca8b72b92e7a843dd5f  research/model-rating-guideline.md
 
 db2e17b2d59bd17e8493f7a92fba85d580ae052a7907b8f81a8eef2c5a6062b7  research/model-ratings-2027-01-01.md
 
@@ -106,4 +106,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-b421a455d171e4c90515935e2dcf7337c3d9ba62ae2a17e75c8104651011ce96  verification/README.md
+6d023b7241efe79522b94d88d6a29988c90410980e694845a83317f7b6d7c3fe  verification/README.md

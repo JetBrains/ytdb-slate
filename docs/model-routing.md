@@ -93,24 +93,28 @@ If no category is usable, check the registry, thinking levels and credentials.
 
 ## Shipped definitions
 
+The [default model list](../extension/default-model-list.json) defines the shipped models and their January 2027 ratings.
+Use the file as a reference for the installed version of Slate.
+Do not edit it because a Slate update replaces it.
+
 Each row gives the exact provider and Pi model identifier for one permitted route.
 
 | logical model | provider | Pi model identifier |
 | --- | --- | --- |
 | `luna-6` | `openai` | `gpt-6-luna` |
+| `sol-6.2` | `openai` | `gpt-6.2-sol` |
+| `astra-6.3` | `openai` | `gpt-6.3-astra` |
+| `opus-5-6` | `anthropic` | `claude-opus-5-6` |
+| `sonnet-5-6` | `anthropic` | `claude-sonnet-5-6` |
+| `gemini-4-neon` | `google` | `gemini-4-neon` |
+| `gemini-helium` | `google` | `gemini-helium` |
 | `claude-sonnet-5.5` | `anthropic` | `claude-sonnet-5-5` |
 | `sol-6.1` | `openai` | `gpt-6.1-sol` |
 | `gemini-3.8-flash` | `google-vertex` | `gemini-3.8-flash` |
 | `claude-opus-5.5` | `anthropic` | `claude-opus-5-5` |
 | `gpt-6-astra` | `openai` | `gpt-6-astra` |
 | `fable-5-2` | `anthropic` | `claude-fable-5-2` |
-| `sol-6.2` | `openai` | `gpt-6.2-sol` |
 | `astra-6.2` | `openai` | `gpt-6.2-astra` |
-| `astra-6.3` | `openai` | `gpt-6.3-astra` |
-| `opus-5-6` | `anthropic` | `claude-opus-5-6` |
-| `sonnet-5-6` | `anthropic` | `claude-sonnet-5-6` |
-| `gemini-4-neon` | `google` | `gemini-4-neon` |
-| `gemini-helium` | `google` | `gemini-helium` |
 
 Capability is a Slate estimate on a scale from 1 through 100.
 Cost is an estimate in US dollars per finished benchmark task.
@@ -125,18 +129,11 @@ The category column uses the default minimums.
 | luna-6 | high | 28 | 0.08 | auxiliary |
 | luna-6 | xhigh | 30 | 0.11 | auxiliary |
 | luna-6 | max | 32 | 0.22 | auxiliary |
-| claude-sonnet-5.5 | high | 44 | 0.95 | auxiliary |
-| sol-6.1 | high | 40 | 0.84 | auxiliary |
-| gemini-3.8-flash | medium | 37 | 2.62 | auxiliary |
-| claude-opus-5.5 | high | 56 | 3.02 | routine |
-| gpt-6-astra | medium | 52 | 13.79 | routine |
-| fable-5-2 | high | 58 | 9.96 | demanding |
 | sol-6.2 | low | 40 | 0.36 | auxiliary |
 | sol-6.2 | medium | 52 | 0.76 | routine |
 | sol-6.2 | high | 56 | 1.05 | routine |
 | sol-6.2 | xhigh | 56 | 1.23 | routine |
 | sol-6.2 | max | 58 | 1.69 | demanding |
-| astra-6.2 | high | 64 | 4.34 | critical |
 | astra-6.3 | low | 46 | 0.90 | auxiliary |
 | astra-6.3 | medium | 58 | 2.14 | demanding |
 | astra-6.3 | high | 64 | 4.60 | critical |
@@ -161,9 +158,27 @@ The category column uses the default minimums.
 | gemini-helium | medium | 46 | 0.84 | auxiliary |
 | gemini-helium | high | 56 | 2.19 | routine |
 | gemini-helium | xhigh | 60 | 2.93 | demanding |
+| claude-sonnet-5.5 | high | 44 | 0.95 | auxiliary |
+| sol-6.1 | high | 40 | 0.84 | auxiliary |
+| gemini-3.8-flash | medium | 37 | 2.62 | auxiliary |
+| claude-opus-5.5 | high | 56 | 3.02 | routine |
+| gpt-6-astra | medium | 52 | 13.79 | routine |
+| fable-5-2 | high | 58 | 9.96 | demanding |
+| astra-6.2 | high | 64 | 4.34 | critical |
+
+The ratings are Slate estimates based on evidence from January 2027.
+Slate combines the results from Ramp SWE-Bench into one set.
+Slate calculates each estimate, even when it uses only one set of benchmark results.
+Slate does not copy those estimates from a source table.
 
 Slate uses [LiveBench](https://livebench.ai/) scores under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
-DeepSWE v1.1 by DataCurve informs the Slate estimates for `gemini-3.8-flash` and `gpt-6-astra`.
+Slate normalizes the scores to put them on a common scale.
+Slate combines the normalized scores with the other evidence.
+Slate also uses results from CursorBench and Terminal-Bench.
+Slate uses comparisons of thinking levels that OpenAI and Anthropic published.
+Costs include the Google charge announced for January 12, 2027.
+
+DeepSWE v1.1 by DataCurve and other evidence inform the Slate estimates for `gemini-3.8-flash` and `gpt-6-astra`.
 
 The default pool has seven models in this order: `luna-6`, `sol-6.2`, `astra-6.3`, `opus-5-6`, `sonnet-5-6`, `gemini-4-neon` and `gemini-helium`.
 The two Gemini models use the Google provider.

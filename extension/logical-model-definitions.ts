@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 export const LOGICAL_MODEL_EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type LogicalModelEffort = (typeof LOGICAL_MODEL_EFFORTS)[number];
 
@@ -28,19 +30,19 @@ function deepFreeze<T>(value: T): T {
 	return value;
 }
 
-const SONNET_OPUS_CAUTION = "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.";
-const SOL_CAUTION = "When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.";
-const SOL_REVIEW_CAUTION = "As reviewer or fix gate, may judge runtime behavior from source reading alone. When a run is available, name it in the task and require a reproduced run for each blocker or major runtime claim.";
-const SOL_VERIFY_CAUTION = "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit.";
-const LUNA_CAUTION = "May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.";
-const FLASH_CAUTION = "Relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.";
-
-function providers(provider: string, model: string): Record<string, string> {
-	const result = Object.create(null) as Record<string, string>;
-	result[provider] = model;
-	return result;
+export function isProviderKey(value: unknown): value is string {
+	return isLogicalModelName(value) && value !== "constructor" && value !== "prototype";
 }
 
+export function isPiModelId(value: unknown): value is string {
+	return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value);
+}
+
+export function isModelRating(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100;
+}
+
+// Default pool names for the router.models form.
 export const DEFAULT_LOGICAL_MODEL_NAMES: readonly string[] = deepFreeze([
 	"luna-6", "sol-6.2", "astra-6.3", "opus-5-6",
 ]);
@@ -48,6 +50,8 @@ export const DEFAULT_LOGICAL_MODEL_NAMES: readonly string[] = deepFreeze([
 export const SHIPPED_COMPRESSOR_MODELS: readonly LogicalCompressorEntry[] = deepFreeze([
 	{ model: "sol-6.2", effort: "low" },
 ]);
+
+export const NEW_MODEL_NAMES: readonly string[] = deepFreeze(["sonnet-5-6", "gemini-4-neon", "gemini-helium"]);
 
 export interface VariantRating {
 	readonly effort: LogicalModelEffort;
@@ -59,41 +63,8 @@ export interface RatedModel extends Readonly<ModelRoutes> {
 	readonly ratings: readonly VariantRating[];
 }
 
-export const NEW_RATED_MODELS = deepFreeze([
-	{ model: "sonnet-5-6", preferredProvider: "anthropic", providers: providers("anthropic", "claude-sonnet-5-6"), cautions: [SONNET_OPUS_CAUTION] },
-	{ model: "gemini-4-neon", preferredProvider: "google", providers: providers("google", "gemini-4-neon"), cautions: [] },
-	{ model: "gemini-helium", preferredProvider: "google", providers: providers("google", "gemini-helium"), cautions: [] },
-]);
-
-// These are Slate project estimates from January 2027 evidence.
-// Slate combines Ramp SWE-Bench results into one family.
-// Estimates with one benchmark family are also Slate calculations, not copies of a source table.
-// Slate uses LiveBench scores (https://livebench.ai/) under the Creative Commons
-// Attribution 4.0 license (https://creativecommons.org/licenses/by/4.0/).
-// Slate normalizes the LiveBench scores and combines them with the other evidence.
-// The estimates also use CursorBench, Terminal-Bench and effort comparisons
-// that OpenAI and Anthropic published.
-// Costs include the Google charge announced for January 12, 2027.
-export const SHIPPED_VARIANT_RATINGS: Readonly<Record<string, readonly (readonly [LogicalModelEffort, number, number])[]>> = deepFreeze({
-	"luna-6": [["off", 10, 10], ["low", 14, 2], ["medium", 24, 7], ["high", 28, 8], ["xhigh", 30, 11], ["max", 32, 22]],
-	"sol-6.2": [["low", 40, 36], ["medium", 52, 76], ["high", 56, 105], ["xhigh", 56, 123], ["max", 58, 169]],
-	"astra-6.3": [["low", 46, 90], ["medium", 58, 214], ["high", 64, 460], ["xhigh", 64, 627], ["max", 66, 989]],
-	"opus-5-6": [["low", 60, 205], ["medium", 60, 226], ["high", 64, 293], ["xhigh", 64, 444], ["max", 68, 1696]],
-	"sonnet-5-6": [["low", 50, 79], ["medium", 52, 100], ["high", 56, 168], ["xhigh", 58, 277], ["max", 62, 772]],
-	"gemini-4-neon": [["low", 46, 139], ["medium", 60, 338], ["high", 64, 760], ["xhigh", 64, 1064]],
-	"gemini-helium": [["minimal", 24, 18], ["low", 28, 23], ["medium", 46, 84], ["high", 56, 219], ["xhigh", 60, 293]],
-	"sol-6.1": [["high", 40, 84]],
-	"astra-6.2": [["high", 64, 434]],
-	"claude-opus-5.5": [["high", 56, 302]],
-	"claude-sonnet-5.5": [["high", 44, 95]],
-	"fable-5-2": [["high", 58, 996]],
-	// Slate estimates informed by DeepSWE v1.1 by DataCurve and other evidence.
-	"gemini-3.8-flash": [["medium", 37, 262]],
-	"gpt-6-astra": [["medium", 52, 1379]],
-});
-
 // Default level for a replacement that supplies a rating but no level.
-export const DEFAULT_REPLACEMENT_EFFORT: Readonly<Partial<Record<string, LogicalModelEffort>>> = deepFreeze({
+export const DEFAULT_REPLACEMENT_EFFORT: Readonly<Partial<Record<string, LogicalModelEffort>>> = deepFreeze(Object.assign(Object.create(null) as object, {
 	"luna-6": "max",
 	"claude-sonnet-5.5": "high",
 	"sol-6.1": "high",
@@ -104,34 +75,162 @@ export const DEFAULT_REPLACEMENT_EFFORT: Readonly<Partial<Record<string, Logical
 	"sol-6.2": "high",
 	"astra-6.2": "high",
 	"astra-6.3": "high",
-	"opus-5-6": "high"
-});
+	"opus-5-6": "high",
+} as const));
 
-export const SHIPPED_RATED_MODELS: readonly RatedModel[] = deepFreeze([
-	{ model: "luna-6", preferredProvider: "openai", providers: providers("openai", "gpt-6-luna"),
-		cautions: [LUNA_CAUTION, "May handle complex texts poorly. Compare its result with the source text.", "May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.", "May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.", "May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.", "In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes."] },
-	{ model: "claude-sonnet-5.5", preferredProvider: "anthropic", providers: providers("anthropic", "claude-sonnet-5-5"),
-		cautions: [SONNET_OPUS_CAUTION] },
-	{ model: "sol-6.1", preferredProvider: "openai", providers: providers("openai", "gpt-6.1-sol"),
-		cautions: [SOL_CAUTION, "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.", "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.", "When shortening text to fit a size budget, may drop or weaken duties. Require a duty-by-duty comparison of the text before and after the cut.", SOL_REVIEW_CAUTION, SOL_VERIFY_CAUTION] },
-	{ model: "gemini-3.8-flash", preferredProvider: "google-vertex", providers: providers("google-vertex", "gemini-3.8-flash"),
-		cautions: [FLASH_CAUTION] },
-	{ model: "claude-opus-5.5", preferredProvider: "anthropic", providers: providers("anthropic", "claude-opus-5-5"),
-		cautions: [SONNET_OPUS_CAUTION] },
-	{ model: "gpt-6-astra", preferredProvider: "openai", providers: providers("openai", "gpt-6-astra"),
-		cautions: [] },
-	{ model: "fable-5-2", preferredProvider: "anthropic", providers: providers("anthropic", "claude-fable-5-2"),
-		cautions: [] },
-	{ model: "sol-6.2", preferredProvider: "openai", providers: providers("openai", "gpt-6.2-sol"),
-		cautions: [SOL_CAUTION, "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.", "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.", "When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences.", "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof.", "As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.", "Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form."] },
-	{ model: "astra-6.2", preferredProvider: "openai", providers: providers("openai", "gpt-6.2-astra"),
-		cautions: ["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."] },
-	{ model: "astra-6.3", preferredProvider: "openai", providers: providers("openai", "gpt-6.3-astra"),
-		cautions: ["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."] },
-	{ model: "opus-5-6", preferredProvider: "anthropic", providers: providers("anthropic", "claude-opus-5-6"),
-		cautions: [SONNET_OPUS_CAUTION] },
-	...NEW_RATED_MODELS,
-].map((definition) => ({
-	...definition,
-	ratings: SHIPPED_VARIANT_RATINGS[definition.model]!.map(([effort, capability, costCents]) => ({ effort, capability, costCents })),
-})));
+type Fields = Record<string, unknown>;
+type FieldIssue = (field: string, message: string) => void;
+const ENTRY_FIELDS = ["providers", "preferredProvider", "levels", "cautions", "enabled"] as const;
+const LEVEL_FIELDS = ["capability", "cost"] as const;
+
+function isRecord(value: unknown): value is Fields {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function checkFields(input: Fields, allowed: readonly string[], issue: FieldIssue): void {
+	for (const key of Object.keys(input)) {
+		if (!allowed.includes(key)) issue(`[${JSON.stringify(key)}]`, "is an unknown field.");
+	}
+}
+
+function checkProviders(value: unknown, issue: FieldIssue): Record<string, string> | undefined {
+	if (!isRecord(value)) {
+		issue("providers", "must be an object with exact provider-to-model bindings.");
+		return undefined;
+	}
+	const entries = Object.entries(value);
+	if (entries.length === 0) {
+		issue("providers", "must permit at least one exact provider route.");
+		return undefined;
+	}
+	const providers = Object.create(null) as Record<string, string>;
+	for (const [provider, id] of entries) {
+		const field = `providers[${JSON.stringify(provider)}]`;
+		if (!isProviderKey(provider)) issue(field, "must have an exact provider name as its key.");
+		else if (!isPiModelId(id)) issue(field, "must be one exact Pi model identifier.");
+		else providers[provider] = id;
+	}
+	return Object.keys(providers).length === entries.length ? providers : undefined;
+}
+
+function checkPreferredProvider(value: unknown, issue: FieldIssue): string | undefined {
+	if (isProviderKey(value)) return value;
+	issue("preferredProvider", "must be one exact provider name.");
+	return undefined;
+}
+
+function costInCents(value: unknown): number | undefined {
+	if (typeof value !== "number" || value < 0) return undefined;
+	const cents = Math.round(value * 100);
+	return Number.isSafeInteger(cents) && cents / 100 === value ? Math.max(0, cents) : undefined;
+}
+
+function checkLevel(value: unknown, effort: LogicalModelEffort, field: string, issue: FieldIssue): VariantRating | undefined {
+	if (!isRecord(value)) {
+		issue(field, "must be an object with capability and cost.");
+		return undefined;
+	}
+	checkFields(value, LEVEL_FIELDS, (key, message) => issue(field + key, message));
+	const { capability, cost } = value;
+	const costCents = costInCents(cost);
+	const validCapability = isModelRating(capability);
+	if (!validCapability) issue(field + ".capability", "must be an integer from 1 through 100.");
+	if (costCents === undefined) issue(field + ".cost", "must be a nonnegative amount in US dollars with at most two decimals that fits in safe integer cents.");
+	if (validCapability && costCents !== undefined) return { effort, capability, costCents };
+	return undefined;
+}
+
+function checkLevels(value: unknown, issue: FieldIssue): VariantRating[] | undefined {
+	if (!isRecord(value) || Object.keys(value).length === 0) {
+		issue("levels", "must be an object with at least one thinking level.");
+		return undefined;
+	}
+	for (const key of Object.keys(value)) {
+		if (!(LOGICAL_MODEL_EFFORTS as readonly string[]).includes(key)) {
+			issue(`levels[${JSON.stringify(key)}]`, `must use a thinking level as its key: ${LOGICAL_MODEL_EFFORTS.join(", ")}.`);
+		}
+	}
+	const ratings: VariantRating[] = [];
+	for (const effort of LOGICAL_MODEL_EFFORTS) {
+		if (!Object.hasOwn(value, effort)) continue;
+		const rating = checkLevel(value[effort], effort, `levels.${effort}`, issue);
+		if (rating) ratings.push(rating);
+	}
+	return ratings;
+}
+
+function checkCautions(value: unknown, issue: FieldIssue): string[] | undefined {
+	if (!Array.isArray(value)) {
+		issue("cautions", "must be an array of strings.");
+		return undefined;
+	}
+	return value.filter((item: unknown, index): item is string => {
+		if (typeof item === "string" && item.trim() !== "") return true;
+		issue(`cautions[${index}]`, "must be a non-empty string.");
+		return false;
+	});
+}
+
+function checkEntry(input: Fields, model: string, issue: FieldIssue): { definition: RatedModel; enabled: boolean } | undefined {
+	checkFields(input, ENTRY_FIELDS, issue);
+	const providers = checkProviders(input.providers, issue);
+	const preferredProvider = checkPreferredProvider(input.preferredProvider, issue);
+	if (providers && preferredProvider && !Object.hasOwn(providers, preferredProvider)) {
+		issue("preferredProvider", "must be present in providers.");
+	}
+	const ratings = checkLevels(input.levels, issue);
+	const cautions = Object.hasOwn(input, "cautions") ? checkCautions(input.cautions, issue) : [];
+	const enabled = Object.hasOwn(input, "enabled") ? input.enabled : true;
+	if (typeof enabled !== "boolean") issue("enabled", "must be a boolean.");
+	if (!providers || !preferredProvider || !ratings || !cautions || typeof enabled !== "boolean") return undefined;
+	return { definition: { model, preferredProvider, providers, cautions, ratings }, enabled };
+}
+
+export type DefaultModelListResult = Readonly<{
+	source: string;
+	models: readonly RatedModel[];
+	enabled: readonly string[];
+} | { errors: readonly string[] }>;
+
+function checkDefaultModelList(input: unknown, source: string): DefaultModelListResult {
+	const errors: string[] = [];
+	const issue: FieldIssue = (field, message) => errors.push(`${source}: ${field} ${message}`);
+	if (!isRecord(input)) return deepFreeze({ errors: [`${source}: the default model list must be an object.`] });
+	checkFields(input, ["models"], issue);
+	if (!isRecord(input.models)) {
+		issue("models", "must be an object keyed by logical model name.");
+		return deepFreeze({ errors });
+	}
+	const models: RatedModel[] = [];
+	const enabled: string[] = [];
+	for (const [model, entry] of Object.entries(input.models)) {
+		const field = `models[${JSON.stringify(model)}]`;
+		if (!isLogicalModelName(model)) issue(field, "must have a provider-free logical model name as its key.");
+		else if (!isRecord(entry)) issue(field, "must be an object with model fields.");
+		else {
+			const checked = checkEntry(entry, model, (key, message) => issue(`${field}${key.startsWith("[") ? "" : "."}${key}`, message));
+			if (checked) {
+				models.push(checked.definition);
+				if (checked.enabled) enabled.push(model);
+			}
+		}
+	}
+	return deepFreeze(errors.length ? { errors } : { source, models, enabled });
+}
+
+export function loadDefaultModelList(source = new URL("./default-model-list.json", import.meta.url)): DefaultModelListResult {
+	let failure = "could not read the default model list.";
+	try {
+		const text = readFileSync(source, "utf8");
+		failure = "could not parse the default model list as JSON.";
+		const input: unknown = JSON.parse(text, (_key, value: unknown) => isRecord(value) ? Object.setPrototypeOf(value, null) : value);
+		failure = "could not check the default model list.";
+		return checkDefaultModelList(input, source.href);
+	} catch {
+		return deepFreeze({ errors: [`${source.href}: ${failure}`] });
+	}
+}
+
+// docs/model-routing.md lists the evidence sources and the licence notice.
+export const DEFAULT_MODEL_LIST = loadDefaultModelList();
+export const SHIPPED_RATED_MODELS: readonly RatedModel[] = "models" in DEFAULT_MODEL_LIST ? DEFAULT_MODEL_LIST.models : Object.freeze([]);

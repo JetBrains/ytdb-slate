@@ -1704,6 +1704,7 @@ maintenance, even when tests pass. Run both independent package-content commands
 and their self-test for package evidence.
 
 Re-run the strict suite after changes to active logical-model modules,
+`extension/default-model-list.json`,
 `mode.ts`, `paths.ts`, worker-extension doctrine, state sanitizers, base-model
 tracking, episode headers, writing or reminder modules, worker prompt wiring, or
 any workflow contract read by the harness. Track-size or draft-publishing rule
@@ -1959,17 +1960,18 @@ The first layer reads the shape of `package.json`:
 - the absence of an install-time lifecycle script.
 
 The second layer reads the real file list from `npm pack --dry-run`. It permits
-a small set of file kinds, it rejects junk and secret shapes, it requires every
-doctrine doc that the extension references, and it requires that the pack left
-no tarball.
+a small set of file kinds and rejects junk and secret shapes. It requires
+`CHANGELOG.md` and exactly one `extension/default-model-list.json` by name. It
+also requires every doctrine document whose path the driver derives from
+extension code. It checks that the dry run leaves no tarball.
 
-The second layer adds real value to the first. npm expands a whitelisted
-directory **recursively**, and a `files` whitelist makes `.npmignore` and
-`.gitignore` inert. A stray file under `extension/` or `docs/` therefore ships
-behind a manifest that passes every assertion in the first layer. The pack runs
-with **`--ignore-scripts`**, because `npm pack` otherwise runs `prepack` and
-`prepare`, and an install-time script is one of the faults that these guards
-catch.
+npm expands a directory in `files` **recursively**, so a stray file under
+`extension/` or `docs/` can ship with a manifest that passes every check in the
+first layer. A root `.npmignore` or `.gitignore` rule does not exclude files
+included by `files`. A rule in either ignore file inside a listed directory
+can remove a required file. The pack runs with **`--ignore-scripts`**, because
+`npm pack` otherwise runs `prepack` and `prepare`, and an install-time script
+is one of the faults that these guards catch.
 
 The harness is cheap and valid for one reason: it drives nothing. Every manifest
 assertion is a pure function of the parsed manifest, and every pack assertion is
@@ -1994,19 +1996,20 @@ The harness prints one line for each check, then a summary:
 
 ```
 CHECK files-exact                      PASS — files is exactly ["extension","docs","README.md","CHANGELOG.md","LICENSE"] (order included), got ["extension","docs","README.md","CHANGELOG.md","LICENSE"]
-CHECK pack-doctrine-docs               PASS — every doctrine doc derived from extension/*.ts via DOCS_DIR ships: design-principles.md, model-routing.md, pr-publishing.md, review-rules.md, track-workflow.md, writing-guidance.md — missing: none
-== summary: 19 pass, 0 fail ==
+CHECK pack-default-models              PASS — the real pack file list contains exactly one extension/default-model-list.json — found: 1
+== summary: 20 pass, 0 fail ==
 ```
 
-`--self-test` prints the same 19 ids with the prefix `self-`. The verdict column
-holds the meaning: PASS says that the guard rejected its mutated input, which is
-the required result.
+`--self-test` prefixes the 20 check names with `self-`. It adds
+`self-pack-allowed-json` for the second mutation of `pack-allowed`.
+PASS means that the guard rejected the changed input.
 
 ```
 == self-test: each guard must reject a real input carrying one violating mutation ==
 CHECK self-files-exact                 PASS — mutated the real manifest: pushed "verification" onto files → the guard rejected it, as required
-CHECK self-pack-doctrine-docs          PASS — not manifest-shaped, so mutated the REAL pack context: dropped docs/design-principles.md from the shipped paths → the guard rejected it, as required
-== summary: 19 pass, 0 fail ==
+CHECK self-pack-default-models         PASS — not manifest-shaped, so mutated the REAL pack context: dropped extension/default-model-list.json from the shipped paths → the guard rejected it, as required
+CHECK self-pack-allowed-json           PASS — not manifest-shaped, so mutated the REAL pack context: added shipped path "extension/extra.json" → the guard rejected it, as required
+== summary: 21 pass, 0 fail ==
 ```
 
 Exit status: **0** every check passed · **1** a check failed · **2** the harness
@@ -2019,7 +2022,7 @@ proves that result.
 
 ## What it covers
 
-The harness runs 19 checks. Thirteen checks read the manifest. Six checks read
+The harness runs 20 checks. Thirteen checks read the manifest. Seven checks read
 the pack context, including the changelog text.
 
 | id | what it proves |
@@ -2035,9 +2038,10 @@ the pack context, including the changelog text.
 | `peer-pi-tui` / `nodep-pi-tui` | the same for `@earendil-works/pi-tui` |
 | `peer-typebox` / `nodep-typebox` | the same for `typebox` |
 | `no-install-scripts` | `scripts` declares none of `prepare`, `postinstall`, `install` and `preinstall`. npm runs each of them on **every consumer install** |
-| `pack-allowed` | every shipped path is one of `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts` and `extension/**/*.mjs`. This is the guard against the recursive expansion, and the only guard that covers a doc which prose alone references. The `.mjs` kind is a **runtime** kind, not a harness one: the shipped writing checker (`extension/writing-check.mjs`) is dependency-free plain JavaScript, because it runs both as a command and inside a synchronous turn hook with no transpiler in either path |
+| `pack-allowed` | every shipped path is one of `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts`, `extension/**/*.mjs` and `extension/default-model-list.json`. The default model list is the only permitted `.json` file under `extension/`. `pack-allowed` guards against recursive expansion and also covers docs that only prose references. The `.mjs` kind is a **runtime** kind, not a harness one: the shipped writing checker (`extension/writing-check.mjs`) is dependency-free plain JavaScript, because it runs both as a command and inside a synchronous turn hook with no transpiler in either path |
 | `pack-no-junk` | no shipped path matches `.env* *.log *.pem *.key *.p12 *secret* *credential* node_modules/** *.tgz .git* *.local.*`. The match ignores case, and a pattern without `/` matches the basename at any depth |
 | `pack-doctrine-docs` | the package ships every doctrine doc that the extension resolves at a package-resolved path. The driver **derives** the expected set at run time from the `DOCS_DIR` joins in `extension/*.ts`. See the limits below |
+| `pack-default-models` | The real pack file list contains exactly one `extension/default-model-list.json`. The self-test drops that path. |
 | `pack-no-tarball` | the `--dry-run` pack left no `*.tgz` in the checkout. The search skips `node_modules/` and `.git/`, because a cached tarball there belongs to another package |
 
 This coverage has two limits, and both are deliberate.
@@ -2084,11 +2088,13 @@ logs in nowhere, and it contacts no registry.
 | `run-packaging-checks.sh` | the entry point: it parses the arguments, checks the tools, validates `--repo`, and returns the exit code |
 | `packaging-checks.mjs` | the driver: the manifest assertions, the pack assertions, their mutations, and the derived set of doctrine docs |
 
-Like the ladder, `verification/` is not shipped (`package.json`'s `files`
-whitelist is `extension`, `docs`, `README.md`, `CHANGELOG.md`, `LICENSE`). For that reason the
-self-test of `pack-allowed` adds `verification/ci-canary.ts` to the pack list: a
-shipped file from this directory is exactly the regression that the guard must
-catch.
+Two self-tests check `pack-allowed` with separate mutations. One adds
+`verification/ci-canary.ts` to the pack list because `verification/` does not
+ship. One adds `extension/extra.json` to check that the default model list
+exception does not allow other `.json` files under `extension/`.
+
+Run both packaging modes when a change affects which files ship.
+This includes adding, moving or deleting a file under `extension/` or `docs/`.
 
 # Extension-load check — `run-load-check.sh`
 

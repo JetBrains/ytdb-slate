@@ -9,13 +9,15 @@
 //      pi-package keyword that lists the package in the pi.dev gallery, every
 //      pi-bundled SDK package pinned to "*" in peerDependencies and absent from
 //      dependencies, and no install-time lifecycle scripts.
-//   2. REAL PACK OUTPUT — `npm pack --dry-run --json` run in the repo, because
-//      the manifest field alone can never be enough: npm expands a whitelisted
-//      directory RECURSIVELY and makes .npmignore/.gitignore inert, so a stray
-//      file under extension/ ships invisibly. Asserted: every shipped path is
-//      an allowed kind, none matches a junk/secret pattern, and every doctrine
-//      doc the extension references at package-resolved runtime paths (DERIVED
-//      from the extension sources, never hardcoded) is actually shipped.
+//   2. REAL PACK OUTPUT — The guards read the file list from `npm pack --dry-run --json`.
+//      npm expands a directory in `files` recursively. A stray file can ship
+//      with a correct manifest. A root .npmignore or .gitignore rule does not
+//      exclude files included by `files`. A rule in either ignore file inside
+//      a listed directory can remove a required file. The guards require
+//      CHANGELOG.md and exactly one extension/default-model-list.json by name.
+//      They also require the doctrine documents whose paths they derive from
+//      extension code. They reject paths that match junk or secret patterns
+//      or do not belong to an allowed file kind.
 //
 // Needs NO pi and NO network — a first for this repo's check scripts: unlike
 // run-ladder.sh and run-resolver-checks.sh it loads no extension module, starts
@@ -90,6 +92,8 @@ const SDK = [
 // Lifecycle scripts npm runs on a consumer's machine at install time.
 const INSTALL_SCRIPTS = ["prepare", "postinstall", "install", "preinstall"];
 
+const DEFAULT_MODEL_LIST_PATH = "extension/default-model-list.json";
+
 // What the package is allowed to ship. `extension` and `docs` in `files` expand
 // recursively, so these say what may live UNDER them, not just at the top.
 const ALLOWED = [
@@ -106,6 +110,7 @@ const ALLOWED = [
 	// verification/package-content-check.mjs is what asserts that it really does
 	// ship; this guard only says the kind is allowed to.
 	{ label: "extension/**/*.mjs", test: (p) => /^extension\/(?:[^/]+\/)*[^/]+\.mjs$/.test(p) },
+	{ label: DEFAULT_MODEL_LIST_PATH, test: (p) => p === DEFAULT_MODEL_LIST_PATH },
 ];
 
 // Junk/secret shapes that must never ship. A pattern containing "/" is matched
@@ -282,6 +287,11 @@ PACK.set("pack-doctrine-docs", (ctx) => {
 	};
 });
 
+PACK.set("pack-default-models", (ctx) => {
+	const count = ctx.files.filter((p) => p === DEFAULT_MODEL_LIST_PATH).length;
+	return { ok: count === 1, detail: `the real pack file list contains exactly one ${DEFAULT_MODEL_LIST_PATH} — found: ${count}` };
+});
+
 PACK.set("pack-no-tarball", (ctx) => ({
 	ok: ctx.tarballs.length === 0,
 	detail: `the --dry-run pack left no *.tgz in the checkout (node_modules/.git excluded) — found: ${list(ctx.tarballs)}`,
@@ -296,6 +306,10 @@ MUTATE_PACK.set("pack-doctrine-docs", (c) => {
 	const gone = `docs/${c.docs[0]}`;
 	c.files = c.files.filter((p) => p !== gone);
 	return `dropped ${gone} from the shipped paths`;
+});
+MUTATE_PACK.set("pack-default-models", (c) => {
+	c.files = c.files.filter((p) => p !== DEFAULT_MODEL_LIST_PATH);
+	return `dropped ${DEFAULT_MODEL_LIST_PATH} from the shipped paths`;
 });
 MUTATE_PACK.set("pack-no-tarball", (c) => (c.tarballs.push("ytdb-slate-0.0.0.tgz"), 'added a stray "ytdb-slate-0.0.0.tgz"'));
 
@@ -327,13 +341,15 @@ if (!SELF_TEST) {
 		const r = assertion(clone);
 		check(`self-${id}`, changed && !r.ok, `mutated the real manifest: ${what} → ${rejected(changed, r.ok, "manifest")}`);
 	}
-	for (const [id, assertion] of PACK) {
+	function checkPackMutation(id, assertion, mutate) {
 		const clone = structuredClone(packCtx);
-		const what = MUTATE_PACK.get(id)(clone);
+		const what = mutate(clone);
 		const changed = JSON.stringify(clone) !== JSON.stringify(packCtx);
 		const r = assertion(clone);
 		check(`self-${id}`, changed && !r.ok, `not manifest-shaped, so mutated the REAL pack context: ${what} → ${rejected(changed, r.ok, "pack context")}`);
 	}
+	for (const [id, assertion] of PACK) checkPackMutation(id, assertion, MUTATE_PACK.get(id));
+	checkPackMutation("pack-allowed-json", PACK.get("pack-allowed"), (c) => (c.files.push("extension/extra.json"), 'added shipped path "extension/extra.json"'));
 }
 
 console.log(`== summary: ${pass} pass, ${fail} fail ==`);

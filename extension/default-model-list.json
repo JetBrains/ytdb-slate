@@ -1,0 +1,204 @@
+{
+  "models": {
+    "luna-6": {
+      "providers": { "openai": "gpt-6-luna" },
+      "preferredProvider": "openai",
+      "levels": {
+        "off": { "capability": 10, "cost": 0.10 },
+        "low": { "capability": 14, "cost": 0.02 },
+        "medium": { "capability": 24, "cost": 0.07 },
+        "high": { "capability": 28, "cost": 0.08 },
+        "xhigh": { "capability": 30, "cost": 0.11 },
+        "max": { "capability": 32, "cost": 0.22 }
+      },
+      "cautions": [
+        "May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.",
+        "May handle complex texts poorly. Compare its result with the source text.",
+        "May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.",
+        "May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.",
+        "May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.",
+        "In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes."
+      ],
+      "enabled": true
+    },
+    "sol-6.2": {
+      "providers": { "openai": "gpt-6.2-sol" },
+      "preferredProvider": "openai",
+      "levels": {
+        "low": { "capability": 40, "cost": 0.36 },
+        "medium": { "capability": 52, "cost": 0.76 },
+        "high": { "capability": 56, "cost": 1.05 },
+        "xhigh": { "capability": 56, "cost": 1.23 },
+        "max": { "capability": 58, "cost": 1.69 }
+      },
+      "cautions": [
+        "When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.",
+        "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.",
+        "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.",
+        "When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences.",
+        "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+        "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof.",
+        "As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.",
+        "Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.",
+        "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+        "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form."
+      ],
+      "enabled": true
+    },
+    "astra-6.3": {
+      "providers": { "openai": "gpt-6.3-astra" },
+      "preferredProvider": "openai",
+      "levels": {
+        "low": { "capability": 46, "cost": 0.90 },
+        "medium": { "capability": 58, "cost": 2.14 },
+        "high": { "capability": 64, "cost": 4.60 },
+        "xhigh": { "capability": 64, "cost": 6.27 },
+        "max": { "capability": 66, "cost": 9.89 }
+      },
+      "cautions": [
+        "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+        "May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.",
+        "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+        "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.",
+        "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
+      ],
+      "enabled": true
+    },
+    "opus-5-6": {
+      "providers": { "anthropic": "claude-opus-5-6" },
+      "preferredProvider": "anthropic",
+      "levels": {
+        "low": { "capability": 60, "cost": 2.05 },
+        "medium": { "capability": 60, "cost": 2.26 },
+        "high": { "capability": 64, "cost": 2.93 },
+        "xhigh": { "capability": 64, "cost": 4.44 },
+        "max": { "capability": 68, "cost": 16.96 }
+      },
+      "cautions": [
+        "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+      ],
+      "enabled": true
+    },
+    "sonnet-5-6": {
+      "providers": { "anthropic": "claude-sonnet-5-6" },
+      "preferredProvider": "anthropic",
+      "levels": {
+        "low": { "capability": 50, "cost": 0.79 },
+        "medium": { "capability": 52, "cost": 1.00 },
+        "high": { "capability": 56, "cost": 1.68 },
+        "xhigh": { "capability": 58, "cost": 2.77 },
+        "max": { "capability": 62, "cost": 7.72 }
+      },
+      "cautions": [
+        "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+      ],
+      "enabled": true
+    },
+    "gemini-4-neon": {
+      "providers": { "google": "gemini-4-neon" },
+      "preferredProvider": "google",
+      "levels": {
+        "low": { "capability": 46, "cost": 1.39 },
+        "medium": { "capability": 60, "cost": 3.38 },
+        "high": { "capability": 64, "cost": 7.60 },
+        "xhigh": { "capability": 64, "cost": 10.64 }
+      },
+      "cautions": [],
+      "enabled": true
+    },
+    "gemini-helium": {
+      "providers": { "google": "gemini-helium" },
+      "preferredProvider": "google",
+      "levels": {
+        "minimal": { "capability": 24, "cost": 0.18 },
+        "low": { "capability": 28, "cost": 0.23 },
+        "medium": { "capability": 46, "cost": 0.84 },
+        "high": { "capability": 56, "cost": 2.19 },
+        "xhigh": { "capability": 60, "cost": 2.93 }
+      },
+      "cautions": [],
+      "enabled": true
+    },
+    "claude-sonnet-5.5": {
+      "providers": { "anthropic": "claude-sonnet-5-5" },
+      "preferredProvider": "anthropic",
+      "levels": {
+        "high": { "capability": 44, "cost": 0.95 }
+      },
+      "cautions": [
+        "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+      ],
+      "enabled": false
+    },
+    "sol-6.1": {
+      "providers": { "openai": "gpt-6.1-sol" },
+      "preferredProvider": "openai",
+      "levels": {
+        "high": { "capability": 40, "cost": 0.84 }
+      },
+      "cautions": [
+        "When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.",
+        "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.",
+        "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.",
+        "When shortening text to fit a size budget, may drop or weaken duties. Require a duty-by-duty comparison of the text before and after the cut.",
+        "As reviewer or fix gate, may judge runtime behavior from source reading alone. When a run is available, name it in the task and require a reproduced run for each blocker or major runtime claim.",
+        "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit."
+      ],
+      "enabled": false
+    },
+    "gemini-3.8-flash": {
+      "providers": { "google-vertex": "gemini-3.8-flash" },
+      "preferredProvider": "google-vertex",
+      "levels": {
+        "medium": { "capability": 37, "cost": 2.62 }
+      },
+      "cautions": [
+        "Relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior."
+      ],
+      "enabled": false
+    },
+    "claude-opus-5.5": {
+      "providers": { "anthropic": "claude-opus-5-5" },
+      "preferredProvider": "anthropic",
+      "levels": {
+        "high": { "capability": 56, "cost": 3.02 }
+      },
+      "cautions": [
+        "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+      ],
+      "enabled": false
+    },
+    "gpt-6-astra": {
+      "providers": { "openai": "gpt-6-astra" },
+      "preferredProvider": "openai",
+      "levels": {
+        "medium": { "capability": 52, "cost": 13.79 }
+      },
+      "cautions": [],
+      "enabled": false
+    },
+    "fable-5-2": {
+      "providers": { "anthropic": "claude-fable-5-2" },
+      "preferredProvider": "anthropic",
+      "levels": {
+        "high": { "capability": 58, "cost": 9.96 }
+      },
+      "cautions": [],
+      "enabled": false
+    },
+    "astra-6.2": {
+      "providers": { "openai": "gpt-6.2-astra" },
+      "preferredProvider": "openai",
+      "levels": {
+        "high": { "capability": 64, "cost": 4.34 }
+      },
+      "cautions": [
+        "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+        "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+        "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form.",
+        "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
+      ],
+      "enabled": false
+    }
+  }
+}
