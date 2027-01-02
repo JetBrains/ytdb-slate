@@ -11,6 +11,7 @@ import { Check } from "typebox/value";
 import { visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
 import { descriptionParagraph, longDescriptionText, withoutSequences, protectDisplay } from "./render.ts";
 import type { TranscriptEntry } from "./transcript-file.ts";
+import { SCRIPT_TRANSCRIPT_TYPE } from "./worker-scripts.ts";
 
 export const transcriptText = (text: string, oneLine = false): string => protectDisplay(withoutSequences(text), oneLine);
 export const wrapTranscript = (text: string, width: number) => text.split("\n").flatMap(line => wrapTextWithAnsi(line.replaceAll("\t", "   "), width));
@@ -287,6 +288,12 @@ export class TranscriptRow {
 	}
 }
 
+function cleanResult(msg: TranscriptEntry, unsafe: { key: boolean }): TranscriptEntry {
+	const content = typeof msg.content === "string" ? [{ type: "text", text: transcriptText(msg.content) }] :
+		messageBlocks(msg.content).map(block => object(clean(block, unsafe)));
+	return { content, isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
+}
+
 interface ToolPart {
 	name: string;
 	input: unknown;
@@ -295,6 +302,7 @@ interface ToolPart {
 	unsafeInput: boolean;
 	unsafeDetails?: boolean;
 	fixedStepReply?: boolean;
+	background?: true;
 	own: boolean;
 	row: TranscriptRow;
 }
@@ -310,6 +318,8 @@ export class TranscriptRows {
 	private choices: Partial<Record<"model_change" | "thinking_level_change", TranscriptRow>> = {};
 	private calls = new Map<string, ToolPart>();
 	private unanswered = new Set<ToolPart>();
+	private background = new Map<number, { id: string; part: ToolPart }>();
+	get backgroundCount(): number { return this.background.size; }
 	private settled = false;
 	private sources = new Map<string, string>();
 	private ui: TUI;
@@ -452,13 +462,10 @@ export class TranscriptRows {
 		const role = msg.role;
 		if (role === "system") return;
 		const unsafe = { key: false };
-		const content = messageBlocks(msg.content).map(block => role === "assistant" && block.type === "toolCall" ? block : object(clean(block, unsafe)));
-		const text = typeof msg.content === "string" ? transcriptText(msg.content) : contents(content);
 		if (role === "toolResult") {
-			const id = string(msg.toolCallId);
-			const result = { content: typeof msg.content === "string" ? [{ type: "text", text }] : content,
-				isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
-			const call = this.calls.get(id);
+			const call = this.calls.get(string(msg.toolCallId));
+			if (call?.background) return;
+			const result = cleanResult(msg, unsafe);
 			if (call) {
 				this.unanswered.delete(call);
 				call.result = result;
@@ -470,10 +477,12 @@ export class TranscriptRows {
 				call.row.refresh();
 			} else {
 				const name = transcriptText(string(msg.toolName), true) || "Tool";
-				this.add(style => this.plainTool(this.theme.bold(name), `${resultLabel(result)}: ${resultText(result, text)}`, style, result)).tool = true;
+				this.add(style => this.plainTool(this.theme.bold(name), `${resultLabel(result)}: ${resultText(result, contents(result.content))}`, style, result)).tool = true;
 			}
 			return;
 		}
+		const content = messageBlocks(msg.content).map(block => role === "assistant" && block.type === "toolCall" ? block : object(clean(block, unsafe)));
+		const text = typeof msg.content === "string" ? transcriptText(msg.content) : contents(content);
 		if (role === "assistant") {
 			if (msg.provider && msg.model) this.model = `${transcriptText(string(msg.provider), true)}/${transcriptText(string(msg.model), true)}`;
 			const blocks = content.filter(block => block.type === "text" || block.type === "thinking");
@@ -538,14 +547,42 @@ export class TranscriptRows {
 		const role = object(raw.message).role;
 		const conversation = raw.type === "message" && (role === "user" || role === "assistant" || role === "toolResult");
 		if (conversation) this.hasMessage = true;
-		try { this.appendEntry(raw); }
+		let updated = false;
+		try { updated = this.appendEntry(raw) === true; }
 		catch { this.damaged = true; }
 		const added = previous !== this.last;
 		if (conversation || (added && raw.type !== "model_change" && raw.type !== "thinking_level_change")) this.choices = {};
-		return added || role === "toolResult";
+		return added || updated || role === "toolResult";
 	}
 
-	private appendEntry(entry: TranscriptEntry): void {
+	private scriptRecord(data: TranscriptEntry): boolean {
+		const { phase, number, toolCallId } = data;
+		if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1 || typeof toolCallId !== "string") return false;
+		if (phase === "start") {
+			const part = this.calls.get(toolCallId);
+			if (part?.name !== "codemode" || part.background || this.background.has(number)) return false;
+			part.background = true;
+			part.result = undefined;
+			part.unsafeDetails = undefined;
+			this.unanswered.add(part);
+			this.background.set(number, { id: toolCallId, part });
+			part.row.refresh();
+			return true;
+		}
+		const pending = this.background.get(number);
+		const result = object(data.result);
+		if (phase !== "end" || pending?.id !== toolCallId || typeof result.isError !== "boolean" || !Array.isArray(result.content)) return false;
+		const unsafe = { key: false };
+		const { part } = pending;
+		part.result = cleanResult({ ...result, durationMs: data.durationMs }, unsafe);
+		part.unsafeDetails = unsafe.key;
+		this.background.delete(number);
+		this.unanswered.delete(part);
+		part.row.refresh();
+		return true;
+	}
+
+	private appendEntry(entry: TranscriptEntry): boolean | void {
 		switch (entry.type) {
 			case "message":
 				this.message(object(entry.message));
@@ -554,6 +591,7 @@ export class TranscriptRows {
 				this.message({ ...entry, role: "custom" });
 				break;
 			case "custom": {
+				if (entry.customType === SCRIPT_TRANSCRIPT_TYPE) return this.scriptRecord(object(entry.data));
 				if (entry.customType !== "slate-transcript-tool") break;
 				const { toolCallId, toolName } = object(entry.data);
 				if (typeof toolCallId !== "string" || typeof toolName !== "string") break;

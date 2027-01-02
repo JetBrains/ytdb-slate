@@ -778,12 +778,15 @@ test("thread facts use comma order and show clock facts only for the matching ro
     displayTotalCost: "$0.0342", displayContextTokens: 31_000, displayStartedAt: +yesterday,
     displayLastStepAt: +today, displayStep: "Read", displayFinalTimeMs: 3_661_000 };
   for (const expanded of [false, true]) for (const threadDevMode of [false, true]) {
-    const render = (status: string, isPartial: boolean, fields = {}) => output(renderCompactResult("thread",
-      { details: { ...details, displayStatus: status, ...fields } }, { expanded, threadDevMode, isPartial }, theme));
+    const render = (status: string, isPartial: boolean, fields = {}, timeLimitMinutes: unknown = 30) => renderCompactResult("thread",
+      { details: { ...details, displayStatus: status, ...fields } }, { expanded, threadDevMode, isPartial }, theme,
+      { args: { timeLimitMinutes } }).render(180).map(line => line.trimEnd()).join("\n");
     const type = threadDevMode ? "reviewer, " : "";
-    const facts = `${type}chosen/high, $0.0342, 31k context, started at: 2026-06-11 18:05`;
+    const facts = `${type}chosen/high, $0.0342, 31k context, started at: 2026-06-11 18:05, time limit at: 2026-06-11 18:35 (30 minutes)`;
     assert.equal(render("running", true), `Step: Read\n${facts}, last step at: 09:20\n⏳ running`);
     assert.equal(render("running", true, { displayStep: "  " }), `${facts}\n⏳ running`);
+    assert.match(render("running", true, {}, 1), /time limit at: 2026-06-11 18:06 \(1 minute\)/u);
+    for (const invalid of [null, "30", 1.5, 0, 1441]) assert.doesNotMatch(render("running", true, {}, invalid), /time limit at:/u);
     assert.equal(render("waiting", true), `${type}chosen/high\n⏳ waiting`);
     for (const status of ["successful", "failed", "cancelled"]) {
       const indicator = status === "successful" ? "✓" : "✗";
@@ -796,24 +799,27 @@ test("a same-width redraw after local midnight refreshes both clocks and keeps t
   const start = new Date(2026, 5, 12, 23, 58);
   const step = new Date(2026, 5, 12, 23, 59);
   const midnight = new Date(2026, 5, 13);
+  const limit = new Date(2026, 5, 13, 0, 1);
   t.mock.timers.enable({ apis: ["Date"], now: step });
   const details = { threadId: "t1", displayStatus: "running", displayStep: "Read",
     displayStartedAt: +start, displayLastStepAt: +step };
   const rows = [false, true].flatMap(expanded => [false, true].map(link => ({
     link,
-    row: renderCompactResult("thread", { details }, { expanded, isPartial: true }, theme, { state: {} },
+    row: renderCompactResult("thread", { details }, { expanded, isPartial: true }, theme, { state: {}, args: { timeLimitMinutes: 3 } },
       link ? { visible: () => true, click: createTranscriptClick(), paintedLine: () => undefined } : undefined),
   })));
-  const check = (date: string) => {
+  const check = (date: string, limitDate: string) => {
     for (const { link, row } of rows) {
       const lines = row.render(120).map(line => stripTerminalSequences(line).trim());
       assert.deepEqual(lines, ["Step: Read", ...(link ? ["[transcript]"] : []),
-        `started at: ${date}23:58, last step at: ${date}23:59`, "⏳ running"]);
+        `started at: ${date}23:58, time limit at: ${limitDate}00:01 (3 minutes), last step at: ${date}23:59`, "⏳ running"]);
     }
   };
-  check("");
+  check("", "2026-06-13 ");
   t.mock.timers.setTime(+midnight);
-  check("2026-06-12 ");
+  check("2026-06-12 ", "");
+  t.mock.timers.setTime(+new Date(limit.getFullYear(), limit.getMonth(), limit.getDate() + 1));
+  check("2026-06-12 ", "2026-06-13 ");
 });
 
 test("old or malformed saved times omit only the affected facts", t => {

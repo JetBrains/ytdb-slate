@@ -260,7 +260,9 @@ export class TranscriptDialog implements Component {
 			this.width = width;
 			const height = tui.terminal.rows;
 			const { timeMs, costUsd, contextTokens } = manager.inspectionValues(thread);
+			const scripts = this.running ? this.rows.backgroundCount : 0;
 			const header = [`Slate thread ${thread.id}`, statusLabel[this.status],
+				scripts ? `${scripts} background script${scripts === 1 ? "" : "s"}` : "",
 				timeMs === undefined ? "" : formatThreadTime(timeMs),
 				formatThreadModel(transcriptText(thread.selectedModel ?? "", true), transcriptText(thread.selectedEffort ?? "", true)),
 				formatThreadCost(costUsd), formatThreadContext(contextTokens)].filter(Boolean).join(" | ");

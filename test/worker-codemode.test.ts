@@ -4518,6 +4518,82 @@ for (const mode of ['unrelated', 'closed caller', 'ended context'] as const) {
   });
 }
 
+test('background cancellation writes its end before Pi publishes parallel tool replies', { timeout: 10000 }, async () => {
+  const scriptEntered = gate(), slowEntered = gate(), release = gate(), slowRelease = gate();
+  const key = Symbol.for('slate-test-cancel-transcript');
+  let expire!: () => void;
+  (globalThis as Record<symbol, unknown>)[key] = {
+    scriptEntered: scriptEntered.resolve, slowEntered: slowEntered.resolve, release: release.promise, slowRelease: slowRelease.promise,
+  };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-cancel-transcript')];
+      register('hold', { execute: async (_id, _args, signal) => {
+        const cancelled = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        state.scriptEntered(); await Promise.race([cancelled, state.release]);
+        return { content: [{ type: 'text', text: 'partial output' }], details: undefined };
+      }});
+      register('slow', { execute: async () => {
+        state.slowEntered(); await state.slowRelease; return { content: [], details: undefined };
+      }});`, async (raw, _root, requests, _reports, _ctx, _fixture, setNext) => {
+      const session = raw as WorkerSession;
+      const records = () => readFileSync(session.sessionFile!, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+        .filter(entry => entry.type === 'custom' && entry.customType === 'slate-background-script');
+      let cancelled = false;
+      let run: Promise<unknown> | undefined;
+      try {
+        setNext([{ type: 'toolCall', id: 'original', name: 'codemode', arguments: { heartbeatMinutes: 5, code: 'text(await tools.hold({}));' } }]);
+        run = session.prompt('Start the script.');
+        await within(scriptEntered.promise, 'script entered');
+        setNext([
+          { type: 'toolCall', id: 'slow', name: 'slow', arguments: {} },
+          { type: 'toolCall', id: 'cancel', name: 'codemode_cancel', arguments: { number: 1 } },
+        ]);
+        const cancelEnded = gate();
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_end' && event.toolName === 'codemode_cancel') cancelEnded.resolve();
+          if (event.type === 'message_end' && event.message.role === 'toolResult' && event.message.toolName === 'codemode_cancel') cancelled = true;
+        });
+        expire();
+        await within(slowEntered.promise, 'parallel tool entered');
+        await within(cancelEnded.promise, 'cancel execution ended');
+        assert.equal(cancelled, false);
+        const [start, finished] = records();
+        assert.deepEqual(start?.data, { phase: 'start', number: 1, toolCallId: 'original' });
+        const end = finished?.data;
+        assert.equal(end?.phase, 'end');
+        assert.equal(end.toolCallId, 'original');
+        assert.equal(end.number, 1);
+        assert.equal(end.result.isError, true);
+        assert.ok(end.durationMs >= 0);
+        slowRelease.resolve();
+        await within(run, 'parallel replies');
+        const reply = session.messages.find(message => message.role === 'toolResult' && message.toolCallId === 'cancel');
+        assert.ok(reply?.role === 'toolResult' && reply.isError === false);
+        assert.doesNotMatch(JSON.stringify(requests), /slate-background-script/);
+        assert.doesNotMatch(JSON.stringify(session.messages), /slate-worker-script-result/);
+      } finally {
+        release.resolve(); slowRelease.resolve(); await run;
+      }
+    }, false, undefined, false, fire => { expire = fire; return () => {}; });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+test('a saved script record after compaction does not move the worker compaction boundary', { timeout: 10000 }, async () => {
+  await worker('', async session => {
+    await session.prompt('Create a saved conversation.');
+    const manager = session.sessionManager;
+    const first = manager.getBranch()[0]!;
+    const summary = manager.appendCompaction('summary', first.id, 1000);
+    const before = manager.buildSessionProjection().messages;
+    const status = manager.appendCustomEntry('slate-background-script', { phase: 'end', number: 1, toolCallId: 'call_0' });
+    assert.equal(manager.getLeafId(), status);
+    assert.equal(manager.getBranch(status).at(-1)?.id, status);
+    assert.equal(manager.getBranch().at(-1)?.id, summary);
+    assert.deepEqual(manager.buildSessionProjection().messages, before);
+    await assert.rejects(() => session.compact(), /Already compacted/);
+  });
+});
+
 test('a direct result cannot remove a running script scope', { timeout: 10000 }, async () => {
   const entered = gate(), held = gate();
   const key = Symbol.for('slate-test-script-root-collision');

@@ -2027,6 +2027,82 @@ test("hidden custom messages leave the dialog position and notice unchanged", { 
 	assert.doesNotMatch(f.paint(), /hidden-note|Private note|New messages/);
 });
 
+const scriptEntry = (phase: string, number: number, toolCallId: string, result?: unknown): TranscriptEntry => ({
+	type: "custom", customType: "slate-background-script", data: { phase, number, toolCallId, result, durationMs: 95_000 },
+});
+
+const scriptOutput = (text: string, isError = false) => ({
+	content: [{ type: "text", text }, { type: "image", data: "hidden-image-data", mimeType: "image/png" }],
+	details: { value: "Saved\x1b]52;hidden-control\x07 details" }, isError,
+});
+
+test("background end records stay with the start row when call identifiers repeat", t => {
+	const f = renderer(t);
+	const style = { width: 88, expanded: true, thinking: true, version: 1 };
+	f.call("codemode", "call_0", { code: "first()" });
+	const first = f.rows.last!;
+	f.rows.append(scriptEntry("start", 1, "call_0"));
+	f.record("call_0", { content: "first interim", durationMs: 10_000, isError: false });
+	assertPaint(first.lines(style).filter(Boolean), "100", style.width);
+	assert.doesNotMatch(f.render(true), /first interim/);
+	f.call("codemode", "call_0", { code: "second()" });
+	const second = f.rows.last!;
+	f.rows.append(scriptEntry("start", 2, "call_0"));
+	for (const bad of [
+		scriptEntry("start", 0, "call_0"), scriptEntry("start", 1.5, "call_0"),
+		scriptEntry("start", 3, "call_0"), scriptEntry("start", 3, "missing"),
+		scriptEntry("middle", 1, "call_0"), scriptEntry("end", 1, "missing", scriptOutput("wrong call")),
+		scriptEntry("end", 3, "call_0", scriptOutput("wrong number")),
+		scriptEntry("end", 1, "call_0", {}), scriptEntry("end", 1, "call_0", { isError: false }),
+	]) assert.equal(f.rows.append(bad), false);
+	f.rows.append(scriptEntry("end", 1, "call_0", scriptOutput("first output")));
+	assertPaint(first.lines(style).filter(Boolean), "42", style.width);
+	assertPaint(second.lines(style).filter(Boolean), "100", style.width);
+	assert.match(strip(first.lines(style).join("\n")), /first output[\s\S]*Took 1m 35s/);
+	f.rows.append(scriptEntry("end", 2, "call_0", scriptOutput("partial output", true)));
+	f.result("call_0", "second interim");
+	assertPaint(second.lines(style).filter(Boolean), "41", style.width);
+	assert.match(f.render(true), /partial output/);
+	assert.match(f.render(true), /Image not shown/);
+	assert.doesNotMatch(f.render(true), /interim|hidden-image-data|hidden-control|Took 10\.0s/);
+});
+
+test("dialog counts only marked scripts without an end record while running", { timeout: 2000 }, async t => {
+	const f = commands(t);
+	const append = (...entries: TranscriptEntry[]) => appendFileSync(f.file, entries.map(line).join(""));
+	const call = (id: string) => ({ type: "message", message: { role: "assistant", content: [
+		{ type: "toolCall", id, name: "codemode", arguments: { code: id } },
+	] } });
+	const interim = { type: "message", message: { role: "toolResult", toolCallId: "one", content: "interim instructions" } };
+	append(call("one"));
+	await f.send("t1");
+	await immediate();
+	const check = (title: string) => {
+		f.overlay!.read();
+		const view = f.paint();
+		assert.equal(view.split("\n")[0]!.trimEnd(), `Slate thread t1 | ${title}`);
+		return view;
+	};
+	check("Running");
+	append(scriptEntry("start", 1, "one"));
+	check("Running | 1 background script");
+	append(interim, call("two"));
+	assert.doesNotMatch(check("Running | 1 background script"), /interim instructions/);
+	append(scriptEntry("start", 2, "two"));
+	check("Running | 2 background scripts");
+	append(scriptEntry("end", 2, "two", scriptOutput("saved output")));
+	const ready = check("Running | 1 background script");
+	assert.match(ready, /saved output/);
+	assert.match(ready, /Saved details/);
+	assert.doesNotMatch(ready, /hidden-image-data|hidden-control/);
+	f.thread.status = "failed";
+	check("Failed");
+	f.overlay!.handleInput("g");
+	const final = f.paint();
+	assert.match(final, /No result recorded/);
+	assert.doesNotMatch(final, /interim instructions/);
+});
+
 test("the dialog shows final status and warnings until a normal close", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	await f.send("t1");

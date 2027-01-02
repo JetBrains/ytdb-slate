@@ -4,7 +4,9 @@ import { type createTranscriptClick, formatThreadTime, prepareRowLine, protectDi
 import type { ThreadOccupancy } from "./threads.ts";
 
 export const THREAD_PANEL_WIDGET = "slate-thread-panel";
-const EMPTY = "No running threads. Click a thread here or [transcript] in its row to read it.";
+const EMPTY = "No running threads.";
+const SHORT_HINT = "Click a thread or [transcript] to read it";
+const FULL_HINT = SHORT_HINT + ", or its row for long descriptions";
 const LTR = "\u200e";
 const ISOLATE = "\u2066";
 const END_ISOLATE = "\u2069";
@@ -24,6 +26,7 @@ const standardEmoji = new RegExp(String.raw`^\p{RGI_Emoji}$`, "v");
 const labelSpecial = new RegExp(String.raw`\p{RGI_Emoji}|[\p{White_Space}\u2800\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]`, "gv");
 
 type Dim = (text: string) => string;
+type EntryColor = (name: "warning" | "error", text: string) => string;
 const plain: Dim = (text) => text;
 const cut = (text: string, width: number) => stripTerminalSequences(truncateToWidth(text, width, "…"));
 
@@ -59,27 +62,28 @@ function label(value: string | undefined): string {
 type PanelTarget = { row: number; start: number; end: number; id: string };
 
 export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain,
-	targets?: PanelTarget[], border = dim): string[] {
+	targets?: PanelTarget[], border = dim, color: EntryColor = (_, text) => text): string[] {
 	const lineLimit = Math.min(3, Math.floor(rows / 5));
 	if (width < 1 || lineLimit < 1) return [];
-	const lines = renderPanelContent(state, now, width, lineLimit, dim, targets);
+	const lines = renderPanelContent(state, now, width, lineLimit, dim, color, targets);
 	while (lines.length < lineLimit) lines.push("");
 	if (rows >= 6) {
-		const hint = "Click a thread row outside [transcript] for long descriptions";
-		lines.push(width < 67 ? border("─".repeat(width)) :
-			border("─".repeat(width - hint.length - 4)) + " " + dim(hint) + " " + border("──"));
+		const hint = width >= 80 ? FULL_HINT : SHORT_HINT;
+		lines.push(width < 46 ? border("─".repeat(width)) :
+			border("──") + " " + dim(hint) + " " + border("─".repeat(width - hint.length - 4)));
 	}
 	return lines;
 }
 
-type PanelEntry = { id: string; label: string; time: string };
+type PanelEntry = Pick<ThreadOccupancy["running"][number], "id" | "label" | "timeColor"> & { time: string };
 
 function renderPanelContent(state: ThreadOccupancy, now: number, width: number, lineLimit: number, dim: Dim,
-	targets?: PanelTarget[]): string[] {
+	color: EntryColor, targets?: PanelTarget[]): string[] {
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
 	const count = `${state.running.length} running${state.waiting ? `, ${state.waiting} waiting` : ""}`;
 	const summary = () => [dim(cut(count, width))];
-	const entries = state.running.map(({ id, label, started, finalTimeMs }) => ({ id, label, time: formatThreadTime(finalTimeMs ?? now - started) }));
+	const entries = state.running.map(({ id, label, started, finalTimeMs, timeColor }) =>
+		({ id, label, timeColor, time: formatThreadTime(finalTimeMs ?? now - started) }));
 	const maxColumns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
 	let best: { width: number; lines: number; entries: PanelEntry[]; withCount: boolean } | undefined;
 	for (let columns = 1; columns <= maxColumns; columns++) {
@@ -119,7 +123,7 @@ function renderPanelContent(state: ThreadOccupancy, now: number, width: number, 
 			entriesDrawn.push({ row, start: start + text.length - text.trimStart().length,
 				end: start + textWidth, id: entry.id });
 		}
-		const cell = entry ? text : dim((i >= lines ? LTR : "") + text);
+		const cell = entry ? entry.timeColor ? color(entry.timeColor, text) : text : dim((i >= lines ? LTR : "") + text);
 		output[row] = output[row]! + (i >= lines ? ` ${LTR}${dim("|")} ` : "") + ISOLATE + cell + END_ISOLATE + padding;
 	}
 	if (!output.every((line) => visibleWidth(prepareRowLine(line, " ")) <= width)) return summary();
@@ -232,6 +236,9 @@ export function createThreadPanelSession(read: () => ThreadOccupancy,
 			now = performance.now();
 		};
 		const visible = () => !stopped && host?.mode === "fullscreen" && host.stopped === false;
+		const paint = (width: number, rows: number, targets?: PanelTarget[]) =>
+			renderThreadPanel(snapshot, now, width, rows, text => theme!.fg("dim", text), targets,
+				text => (ctx.ui.theme ?? theme!).fg("borderMuted", text), (name, text) => (ctx.ui.theme ?? theme!).fg(name, text));
 		const createPart = (): Component => {
 			const part: Component = {
 				invalidate() {},
@@ -250,11 +257,10 @@ export function createThreadPanelSession(read: () => ThreadOccupancy,
 						if (!visible() || restore?.part !== part) return [];
 						const { rows, columns } = host!.terminal;
 						const targets: PanelTarget[] = [];
-						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text), targets,
-							(text) => (ctx.ui.theme ?? theme!).fg("borderMuted", text));
+						const lines = paint(width, rows, targets);
 						targetsByLines.set(lines, targets);
 						lastDraw = { width, columns };
-						lastText = lines.map(stripTerminalSequences).join("\n");
+						lastText = lines.join("\n");
 						return lines;
 					} catch {
 						fail();
@@ -299,7 +305,7 @@ export function createThreadPanelSession(read: () => ThreadOccupancy,
 				if (checkLayout() || !visible()) return;
 				const { columns, rows } = host!.terminal;
 				const width = lastDraw?.columns === columns ? lastDraw.width : columns;
-				const text = renderThreadPanel(snapshot, now, width, rows).join("\n");
+				const text = paint(width, rows).join("\n");
 				if (text !== lastText) {
 					lastText = text;
 					host!.requestRender();

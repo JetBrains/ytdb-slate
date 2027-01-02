@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
 import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
-import { displayLabel, isThreadType, MAX_LONG_DESCRIPTION_CHARACTERS, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
+import { actionLimitLabel, displayLabel, isThreadType, MAX_LONG_DESCRIPTION_CHARACTERS, MAX_STEP_CHARACTERS, renderThreadId, threadDescription, validActionTimeLimit } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -482,6 +482,8 @@ export function renderCompactResult(
 			const waiting = status === "waiting";
 			const items = threadFacts(details, waiting, options.threadDevMode === true);
 			const start = waiting ? undefined : savedClockTime(details.displayStartedAt);
+			const minutes = object(context?.args).timeLimitMinutes;
+			const limit = start && validActionTimeLimit(minutes) ? savedClockTime(start.getTime() + minutes * 60_000) : undefined;
 			const lastStep = step ? savedClockTime(details.displayLastStepAt) : undefined;
 			const elapsed = details.displayFinalTimeMs;
 			const finished = !waiting && (failed || status === "successful" || details.done === true);
@@ -492,6 +494,7 @@ export function renderCompactResult(
 			const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 			const buildRow = (today: string) => {
 				const facts = [...items, clockTime("started at", start, today),
+					limit && validActionTimeLimit(minutes) ? `${clockTime("time limit at", limit, today)} (${actionLimitLabel(minutes)})` : "",
 					clockTime("last step at", lastStep, today) || total].filter(Boolean).join(", ");
 				return build([facts && theme.fg("muted", facts), text].filter(Boolean).join("\n"));
 			};

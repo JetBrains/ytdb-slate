@@ -10,6 +10,10 @@ const BLOCKING_MS = 10_000;
 const REPORT_RULE = "If a script still runs and you have no other work, end your turn now with a short final answer, for example \"Waiting for the script.\" This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive.";
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "limit" | "stop";
+export const SCRIPT_TRANSCRIPT_TYPE = "slate-background-script";
+type ScriptTranscriptRecord = { number: number; toolCallId: string } & (
+	{ phase: "start" } | { phase: "end"; result: Result; durationMs: number }
+);
 const SCRIPT_REPLY = Symbol("worker script reply");
 const SKIPPED_NESTED_REPLY = Symbol("skipped nested reply");
 type NestedReply = Result & { [SKIPPED_NESTED_REPLY]?: true };
@@ -86,6 +90,7 @@ export function createWorkerScripts(
 	toolFailed?: (name: string, script?: number) => void,
 	clock: HeartbeatClock = heartbeatClock,
 	checkDeadline?: () => void,
+	appendTranscript?: (entry: ScriptTranscriptRecord) => void,
 ) {
 	const prefix = `slate-script-${randomUUID()}-`;
 	const scripts = new Map<string, Script>();
@@ -133,6 +138,16 @@ export function createWorkerScripts(
 			warn?.(`slate: ${reason}.`);
 		}
 	};
+	const saveTranscript = (entry: ScriptTranscriptRecord) => {
+		try { appendTranscript?.(entry); }
+		catch {
+			try {
+				warn?.(entry.phase === "start"
+					? "Slate could not record a background script start. The transcript may show its interim reply as a success."
+					: "Slate could not record a background script result. The transcript may count it until the thread ends.");
+			} catch { /* The script result must still reach the worker. */ }
+		}
+	};
 	const waiting = () => [...scripts.values()].some(script => unsettled(script) || script.channel !== "closed");
 	const deliveryFailed = () => { failure ??= "worker script result delivery failed"; };
 	return {
@@ -159,13 +174,15 @@ export function createWorkerScripts(
 				signal?.addEventListener("abort", done, { once: true });
 			});
 		},
-		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number, input?: ScriptInput): Promise<Result> {
+		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number, input?: ScriptInput, toolCallId?: string): Promise<Result> {
 			checkDeadline?.();
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
 			const number = ++next;
 			const owner = `${prefix}${number}`;
+			const started = performance.now();
+			let background = false;
 			const script: Script = { number, input, controller: new AbortController(), channel: "call", nested: new Set(), running: new Set(), exposed: false,
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
@@ -177,6 +194,10 @@ export function createWorkerScripts(
 							number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success",
 							cause: script.cause, ...(script.input === undefined ? {} : { input: script.input }),
 						};
+						if (background && toolCallId !== undefined) saveTranscript({
+							phase: "end", number, toolCallId, durationMs: performance.now() - started,
+							result: { content: result.content, details: result.details, isError: fact.outcome !== "success" },
+						});
 						if (fact.outcome !== "cancelled" && script.failedNested !== undefined) toolFailed?.(script.failedNested);
 						if (fact.outcome === "failure") toolFailed?.("codemode", number);
 						if (atReturn && !stopped && (script.channel === "call" || script.channel === "cancel")) {
@@ -214,6 +235,8 @@ export function createWorkerScripts(
 						checkDeadline?.();
 						if (script.result || script.cause || stopped) return;
 						script.channel = "background";
+						background = true;
+						if (toolCallId !== undefined) saveTranscript({ phase: "start", number, toolCallId });
 						resolve(scriptReply(`Script ${number} is still running. ${REPORT_RULE}`));
 					}, BLOCKING_MS);
 				});

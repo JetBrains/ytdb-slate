@@ -2092,7 +2092,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 			assert.equal(call.render(120).join("\n").trim(), "t1 Run a fixture.");
 			const status = view.findIndex(line => line.trim() === "✗ cancelled");
 			assert.notEqual(status, -1);
-			assert.match(view[status - 1]!.trim(), /started at: 09:20, total time: (?:\d+:)?\d+:\d{2}$/u);
+			assert.match(view[status - 1]!.trim(), /started at: 09:20, time limit at: 09:50 \(30 minutes\), total time: (?:\d+:)?\d+:\d{2}$/u);
 			assert.equal(view[status + 1]!.trim(), CANCELLED_REASON);
 		}
 	});

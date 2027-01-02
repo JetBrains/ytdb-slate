@@ -56,7 +56,7 @@ import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-remi
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
-import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
+import { createWorkerScripts, SCRIPT_TRANSCRIPT_TYPE, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
 import { bindWorkerScripts, type WorkerActionTiming } from "./worker-script-host.ts";
 import { isTranscriptPiTool } from "./transcript-rows.ts";
 
@@ -571,7 +571,8 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline);
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline,
+		entry => sessionManager.appendCustomEntry(SCRIPT_TRANSCRIPT_TYPE, entry));
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
 		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
@@ -697,6 +698,15 @@ export async function openWorkerSession(opts: {
 	const sessionManager = opts.sessionFile
 		? SessionManager.open(opts.sessionFile)
 		: SessionManager.create(ctx.cwd, ensureRuntimeDirectory(ctx.cwd, opts.runtimeFolder ?? defaultArtifactFolder(), "threads"));
+	// Pi skips compaction when the branch ends in a summary. Keep that guard
+	// when only script display records follow it. Preserve every parent link.
+	const getBranch = sessionManager.getBranch?.bind(sessionManager);
+	if (getBranch) sessionManager.getBranch = (fromId) => {
+		const branch = getBranch(fromId);
+		if (fromId !== undefined) return branch;
+		const last = branch.findLastIndex(entry => entry.type !== "custom" || entry.customType !== SCRIPT_TRANSCRIPT_TYPE);
+		return branch[last]?.type === "compaction" ? branch.slice(0, last + 1) : branch;
+	};
 
 	// In pi 1.10.0, createAgentSession creates a ModelRuntime when none is passed.
 	// It uses auth.json, models.json and models-store.json under agentDir.
